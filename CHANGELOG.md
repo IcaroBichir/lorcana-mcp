@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 — 2026-12-17
 
 **`get_meta(event="worlds")` now has the World Championship 2026 results.** Champion: Jacob Frank, Amber/Emerald Circle of Life Songs. The official @disneylorcana posts give the champion and the 16 Top 16 Core decklists, but no other placements, so the other 15 are listed as Top 16. 15 of the 16 official slides match a registered list card for card, so handles are paired with real names (e.g. Ed = Edmond Chiu, SKY = Schuyler Duntz). Dylan Brown's slide is 4 cards off his registered list; his list carries a note. Top 16 lists now come first, then the other 22 registered lists. Location: Aulani, Hawaii.
 
