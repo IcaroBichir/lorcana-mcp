@@ -20,12 +20,13 @@ from __future__ import annotations
 
 from .tournaments import TOURNAMENTS, format_event, list_events
 
-META_SNAPSHOT_DATE = "2026-12-04"
+META_SNAPSHOT_DATE = "2026-12-17"
 
 META_SOURCES = [
-    "Disney Lorcana World Championship 2026: all 38 registered constructed decklists "
-    "(@DzenanTCG X thread, 2026-12-04, linked dreamborn.ink lists). Registration only, "
-    "no results yet; full lists via get_meta(event=\"worlds\")",
+    "Disney Lorcana World Championship 2026 (Aulani, Dec 4-6): champion + Top 16 Core "
+    "decklists from the official @disneylorcana Instagram posts, plus all 38 registered "
+    "lists (@DzenanTCG X thread, linked dreamborn.ink lists); full lists via "
+    "get_meta(event=\"worlds\")",
     "Disney Lorcana Challenge London 2026 (~1,600 players): official metashare slide + "
     "Top 16 decklists; full lists via get_meta(event=\"london\")",
     "inkDecks.com Core Constructed meta report, November 2026 (Hyperia City era): "
@@ -62,16 +63,12 @@ META_SOURCES = [
 # FL CCQ — see RECENT_TOURNAMENTS below); every other row is un-refreshed
 # June-2026-era data that predates those events and may itself be stale.
 CORE_TIER_LIST: list[dict] = [
-    {"pair": ('Emerald', 'Steel'), "archetype": 'Evasive Tempo (Darkwing Duck / Elinor)', "tier": 'A',
-     "meta_share": "London 19% of the field but only 2 of 16 Top 16; 4 of 38 Worlds lists. Was #1 in inkDecks' November report (~20.7%) and 69% of the NAC 2026 Top 16",
-     "style": 'Cheap Evasive bodies (Pegasus, White Rabbit, Mushu, Vixey) + Elinor - Renowned Diplomat + Gaetan Moliere draw + Angela/Francine Resist + Strength of a Raging Fire',
-     "verified_recent_event": True},
     {"pair": ('Amber', 'Emerald'), "archetype": 'Circle of Life Songs', "tier": 'S',
-     "meta_share": "Won DLC London (Circle of Life; 23% of the field). Most-registered pair at Worlds (11 of 38), split into three decks: Circle of Life 4, Miguel Rivera singers 4, Aurora/Pocahontas Protective 3. Also the Europe Championship's biggest pair",
+     "meta_share": "Won Worlds (Jacob Frank, Circle of Life) and DLC London (Circle of Life; 23% of the field). Worlds: 11 of 38 registered and 7 of the Top 16, split into three decks: Circle of Life 3 of 4 in the Top 16, Aurora/Pocahontas Protective 3 of 3, Miguel Rivera singers 1 of 4. Also the Europe Championship's biggest pair",
      "style": 'Singers (Angel - Siren Singer, Ursula - Vanessa, Max Goof - Karaoke Star) + Circle of Life + Malicious, Mean, and Scary -> Prince Phillip wipe + Milo Thatch',
      "verified_recent_event": True},
     {"pair": ('Amber', 'Sapphire'), "archetype": 'Zootopia Detectives', "tier": 'S',
-     "meta_share": "Most-registered single archetype at Worlds (10 of 38, all on one shared core). London: 16% of the field, 5 of the Top 16 incl. 2nd",
+     "meta_share": "Worlds: most-registered archetype (10 of 38) and most Top 16 slots (5). London: 16% of the field, 5 of the Top 16 incl. 2nd",
      "style": 'All-character Detective tribal: five Judy Hopps printings, Nick Wilde Support, Elisa Maza, Fangmeyer, Gaston - Superior Archer removal',
      "verified_recent_event": True},
     {"pair": ('Emerald', 'Sapphire'), "archetype": 'Mickey & Minnie Go-Wide', "tier": 'B',
@@ -83,12 +80,16 @@ CORE_TIER_LIST: list[dict] = [
      "style": 'Don Karnage Shift + Aladdin & Genie / Tod draw + Retro Evolution Device + Malicious, Mean, and Scary -> Prince Phillip wipe',
      "verified_recent_event": True},
     {"pair": ('Emerald', 'Ruby'), "archetype": 'Retro Discard (Olaf / Leviathan)', "tier": 'A',
-     "meta_share": "6 of 38 Worlds lists (up from one London Top 16 list), now on a shared Retro Evolution Device / Leviathan core",
+     "meta_share": "Worlds: 6 of 38 registered, 3 in the Top 16 (up from one London Top 16 list), on a shared Retro Evolution Device / Leviathan core",
      "style": 'Rivera Family Photo / The Torn Corner discard engine + Olaf - Snowman of Action + The Leviathan + Lyle Tiberius Rourke + Prince Phillip wipe',
      "verified_recent_event": True},
     {"pair": ('Amber', 'Amethyst'), "archetype": 'Madrigal Midrange', "tier": 'B',
      "meta_share": "London 11% of the field and one Top 8; absent from the 38 Worlds lists. Won NAC 2026 and went 6 of 8 at Asia before Set 14",
      "style": 'Grandmother Willow/Hamm curve-accel + Luisa Madrigal Shift chain + Tigger/Isis tempo + Gaston - Superior Archer + Demona draw',
+     "verified_recent_event": True},
+    {"pair": ('Emerald', 'Steel'), "archetype": 'Evasive Tempo (Darkwing Duck / Elinor)', "tier": 'B',
+     "meta_share": "Worlds: 4 of 38 registered, none in the Top 16. London: 19% of the field but only 2 of 16 Top 16. Was #1 in inkDecks' November report (~20.7%) and 69% of the NAC 2026 Top 16",
+     "style": 'Cheap Evasive bodies (Pegasus, White Rabbit, Mushu, Vixey) + Elinor - Renowned Diplomat + Gaetan Moliere draw + Angela/Francine Resist + Strength of a Raging Fire',
      "verified_recent_event": True},
     {"pair": ('Amethyst', 'Ruby'), "archetype": 'Mulan / Gargoyles Tempo', "tier": 'B',
      "meta_share": 'In the onemorelore roundup and the ROK field',
@@ -99,7 +100,7 @@ CORE_TIER_LIST: list[dict] = [
      "style": 'Rivera Family Photo / The Torn Corner + Red Alert, Raging Storm, Gaston removal + Olaf / Maleficent - Monstrous Dragon top end',
      "verified_recent_event": True},
     {"pair": ('Amber', 'Steel'), "archetype": 'Lilo & Stitch Aggro', "tier": 'A',
-     "meta_share": "3rd at DLC London (4% of the field); 5 of 38 Worlds lists, incl. Frank Karsten and Juancho Morales",
+     "meta_share": "3rd at DLC London (4% of the field). Worlds: 5 of 38 registered, 1 in the Top 16 (Frank Karsten)",
      "style": 'Mickey Mouse - Best in Town + Lilo / Stitch / Lilo & Stitch - Fun-Loving Friends package + Dale - Ready for His Shot + Grandmother Willow + Strength of a Raging Fire',
      "verified_recent_event": True},
     {"pair": ('Amethyst', 'Steel'), "archetype": 'Midrange (Tinker Bell / Shere Khan)', "tier": 'B',
@@ -130,25 +131,24 @@ CORE_TIER_LIST: list[dict] = [
 RECENT_TOURNAMENTS: list[dict] = [
     {
         "name": "Disney Lorcana World Championship 2026",
-        "date": "2026-12-04",
-        "location": "Registered decklists only (location not stated in the source)",
-        "champion": None,
+        "date": "2026-12-06",
+        "location": "Aulani, A Disney Resort & Spa, Hawaii (EN Core Constructed, 38 players)",
+        "champion": {"pair": ("Amber", "Emerald"),
+                     "note": "Circle of Life Songs (Jacob Frank)"},
         "runner_up": None,
-        "placement_label": "Registered field (38 lists)",
+        "placement_label": "Top 16 archetype breakdown",
         "placement_counts": {
-            "Amber/Sapphire Zootopia Detectives": 10,
-            "Emerald/Ruby Retro Discard (Olaf / Leviathan)": 6,
-            "Amber/Steel Lilo & Stitch Aggro": 5,
-            "Emerald/Steel Evasive Tempo": 4,
-            "Amber/Emerald Miguel Rivera Singers": 4,
-            "Amber/Emerald Circle of Life Songs": 4,
+            "Amber/Sapphire Zootopia Detectives": 5,
+            "Amber/Emerald Circle of Life Songs": 3,
             "Amber/Emerald Aurora/Pocahontas Protective": 3,
-            "Amethyst/Steel Tinker Bell / Shere Khan": 1,
-            "Amethyst/Emerald Retro Discard": 1,
+            "Emerald/Ruby Retro Discard (Olaf / Leviathan)": 3,
+            "Amber/Emerald Miguel Rivera Singers": 1,
+            "Amber/Steel Lilo & Stitch Aggro": 1,
         },
-        "headline": "No results yet; these are the lists players registered. Compared with "
-                    "London: Emerald/Ruby Retro grew to 6, Emerald/Steel shrank, and Amber/"
-                    "Amethyst and Emerald/Sapphire didn't show up at all. Full lists via "
+        "headline": "Amber/Emerald took 7 of 16 Top 16 slots across three decks; every "
+                    "Aurora/Pocahontas Protective player made it. Detectives converted 5 of "
+                    "10, Retro 3 of 6, Lilo & Stitch only 1 of 5, and Emerald/Steel 0 of 4. "
+                    "Runner-up not published in the official posts. Full lists via "
                     "get_meta(event=\"worlds\").",
     },
     {
@@ -379,7 +379,7 @@ def format_meta_snapshot(ink_colors: str = "", event: str = "") -> str:
         lines.append("")
         lines.append(
             "Rows flagged \"yes\" were seen in a Hyperia City-era (Set 14+) result or meta "
-            "report: DLC London, the Worlds registered field, inkDecks' November 2026 Core "
+            "report: Worlds 2026, DLC London, inkDecks' November 2026 Core "
             "report, the onemorelore.au weekly roundup, or the ROK local. Rows flagged \"no\" have no post-Set-14 data and rely on "
             "Podcana's pre-release tier list, so treat them as guesses."
         )

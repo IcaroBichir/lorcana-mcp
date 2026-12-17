@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**`get_meta(event="worlds")` now has the World Championship 2026 results.** Champion: Jacob Frank, Amber/Emerald Circle of Life Songs. The official @disneylorcana posts give the champion and the 16 Top 16 Core decklists, but no other placements, so the other 15 are listed as Top 16. 15 of the 16 official slides match a registered list card for card, so handles are paired with real names (e.g. Ed = Edmond Chiu, SKY = Schuyler Duntz). Dylan Brown's slide is 4 cards off his registered list; his list carries a note. Top 16 lists now come first, then the other 22 registered lists. Location: Aulani, Hawaii.
+
+**Tier list and recent results updated for the Worlds Top 16 (snapshot 2026-12-17).** Top 16: Amber/Sapphire Detectives 5, Amber/Emerald 7 across three decks (Circle of Life 3, Aurora/Pocahontas Protective 3 of 3, Miguel Rivera singers 1), Emerald/Ruby Retro 3, Amber/Steel Lilo & Stitch 1. Emerald/Steel goes A → B (0 of 4 at Worlds after 2 of 16 at London).
+
 ## 2.9.0 — 2026-12-04
 
 **`get_meta(event="worlds")`: Disney Lorcana World Championship 2026, all 38 registered constructed decklists.** These come from @DzenanTCG's 2026-12-04 thread. Each image links a dreamborn.ink deck, so the lists were read from dreamborn as text, not transcribed from card grids. These are registrations: there are no standings yet, and `format_event` now says so instead of printing an empty standings table. Field: Amber/Sapphire Detectives 10, Emerald/Ruby Retro (Olaf / Leviathan) 6, Amber/Steel Lilo & Stitch 5, Emerald/Steel Evasive 4, Amber/Emerald 11 split across three decks (Circle of Life 4, Miguel Rivera singers 4, Aurora/Pocahontas Protective 3), and one each of Amethyst/Steel and Amethyst/Emerald. Every list sums to 60 and every card name matches LorcanaJSON. `analyze_game_log` can match opponents against these lists too.
