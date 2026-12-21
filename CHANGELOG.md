@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.11.1 — 2026-12-21
 
 **Tampa placements.** `get_meta(event="tampa")` now shows the runner-up (Justin Nguyen, Amber/Emerald Aurora / Pocahontas Protective) and the Top 4 (Scott Page, Detectives; Matthew Peddle, Circle of Life), plus the field size (1,516 players) and format (15 Swiss rounds then a Top 8). Sources: @lorcanacollectors and @questpra2 posts under #DLCTampa2026. Standings and decklists are now in finishing order.
 
