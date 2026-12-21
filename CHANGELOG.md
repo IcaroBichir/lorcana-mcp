@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**Tampa placements.** `get_meta(event="tampa")` now shows the runner-up (Justin Nguyen, Amber/Emerald Aurora / Pocahontas Protective) and the Top 4 (Scott Page, Detectives; Matthew Peddle, Circle of Life), plus the field size (1,516 players) and format (15 Swiss rounds then a Top 8). Sources: @lorcanacollectors and @questpra2 posts under #DLCTampa2026. Standings and decklists are now in finishing order.
+
 ## 2.11.0 — 2026-12-21
 
 **`get_meta(event="tampa")`: Disney Lorcana Challenge Tampa 2026** (Tampa Convention Center, Dec 18–20). The champion, Top 8 and Top 16, all 16 decklists from the official @disneylorcana posts. Champion: Jared Shorter, Amber/Amethyst Madrigal / Gargoyles midrange (Cheshire Cat, Demona, Isis Vanderchill, Hades, Luisa Madrigal, Gaston). No runner-up or Top 4 was published, so the rest of the Top 8 are listed as Top 8. Top 16 by pair: Amber/Emerald 5 (Circle of Life 4, Protective 1), Amber/Sapphire 3, Amber/Amethyst 2, Emerald/Steel 2, Amethyst/Steel 2, Amber/Steel 1, Emerald/Ruby 1. World Champion Jacob Frank made the Top 16. Every card name matches LorcanaJSON. Doug Rice's Top 8 list sums to 61 as posted and is flagged.

@@ -135,10 +135,11 @@ RECENT_TOURNAMENTS: list[dict] = [
     {
         "name": "Disney Lorcana Challenge Tampa 2026",
         "date": "2026-12-20",
-        "location": "Tampa Convention Center, Tampa, FL (EN Core Constructed)",
+        "location": "Tampa Convention Center, Tampa, FL (EN Core Constructed, 1,516 players, 15 Swiss rounds + Top 8)",
         "champion": {"pair": ("Amber", "Amethyst"),
                      "note": "Madrigal / Gargoyles Midrange (Jared Shorter)"},
-        "runner_up": None,
+        "runner_up": {"pair": ("Amber", "Emerald"),
+                      "note": "Aurora / Pocahontas Protective (Justin Nguyen)"},
         "placement_label": "Top 16 archetype breakdown",
         "placement_counts": {
             "Amber/Emerald Circle of Life Songs": 4,
@@ -154,7 +155,8 @@ RECENT_TOURNAMENTS: list[dict] = [
                     "won, a Cheshire Cat / Demona / Isis / Hades midrange build. Top 8: "
                     "Amber/Amethyst 2, Circle of Life 2, Detectives 2, Protective 1, "
                     "Emerald/Steel 1. World Champion Jacob Frank made the Top 16. "
-                    "Runner-up not published. Full lists via get_meta(event=\"tampa\").",
+                    "Top 4: Amber/Sapphire Detectives (Scott Page) and Circle of Life "
+                    "(Matthew Peddle). Full lists via get_meta(event=\"tampa\").",
     },
     {
         "name": "Disney Lorcana World Championship 2026",
