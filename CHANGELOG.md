@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.11.0 — 2026-12-21
+
+**`get_meta(event="tampa")`: Disney Lorcana Challenge Tampa 2026** (Tampa Convention Center, Dec 18–20). The champion, Top 8 and Top 16, all 16 decklists from the official @disneylorcana posts. Champion: Jared Shorter, Amber/Amethyst Madrigal / Gargoyles midrange (Cheshire Cat, Demona, Isis Vanderchill, Hades, Luisa Madrigal, Gaston). No runner-up or Top 4 was published, so the rest of the Top 8 are listed as Top 8. Top 16 by pair: Amber/Emerald 5 (Circle of Life 4, Protective 1), Amber/Sapphire 3, Amber/Amethyst 2, Emerald/Steel 2, Amethyst/Steel 2, Amber/Steel 1, Emerald/Ruby 1. World Champion Jacob Frank made the Top 16. Every card name matches LorcanaJSON. Doug Rice's Top 8 list sums to 61 as posted and is flagged.
+
+**Tier list and recent results updated for Tampa (snapshot 2026-12-21).** Amber/Amethyst goes B → A after winning Tampa with 2 of the Top 8, and is renamed Madrigal / Gargoyles Midrange. Other pairs' notes now include their Tampa Top 16 counts.
+
 ## 2.10.0 — 2026-12-17
 
 **`get_meta(event="worlds")` now has the World Championship 2026 results.** Champion: Jacob Frank, Amber/Emerald Circle of Life Songs. The official @disneylorcana posts give the champion and the 16 Top 16 Core decklists, but no other placements, so the other 15 are listed as Top 16. 15 of the 16 official slides match a registered list card for card, so handles are paired with real names (e.g. Ed = Edmond Chiu, SKY = Schuyler Duntz). Dylan Brown's slide is 4 cards off his registered list; his list carries a note. Top 16 lists now come first, then the other 22 registered lists. Location: Aulani, Hawaii.
