@@ -140,6 +140,7 @@ PROMO_DREAMBORN_ROW: dict[str, tuple[int, str]] = {
     "Donald Duck - Buccaneer":                      (4, "15/P3"),
     "Donald Duck - Musketeer":                      (1, "13/P1"),
     "Donald Duck - Pie Slinger":                    (5, "2/DIS"),
+    "Donald Duck - Taxi Driver":                    (14, "1/P4"),
     "Dumbo - The Flying Elephant":                  (9, "1/P3"),
     "Elisa Maza - Transformed Gargoyle":            (11, "30/P3"),
     "Elsa - Exploring the Unknown":                 (10, "22/P3"),
