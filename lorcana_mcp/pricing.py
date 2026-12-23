@@ -20,9 +20,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from . import cache as _cache
-from .api import _fetch
+from .api import _fetch, is_quest_set
 from .names import name_key, strip_promo_suffix
 
 SOURCE = "TCGplayer market price (via tcgcsv.com)"
@@ -56,6 +57,31 @@ class Printing:
         return f"{self.set_name} #{_number(self.number)}, {self.finish}"
 
 
+# Rarities whose price is a fair stand-in for a missing copy. Enchanted, Epic,
+# Iconic and promo copies cost far more than the regular card.
+_REGULAR_RARITIES = {"Common", "Uncommon", "Rare", "Super Rare", "Legendary"}
+
+
+def saved_printing(row: dict) -> Printing | None:
+    """The printing and price saved in one collection CSV row, for when there
+    is no TCGplayer price. None if the row has no price, or is an alt-art,
+    promo or Illumineer's Quest foil."""
+    def cell(column: str) -> str:
+        return (row.get(column) or "").strip()
+
+    set_name = cell("Set Name")
+    if cell("Rarity") not in _REGULAR_RARITIES or is_quest_set(set_name) or not (
+            set_name and cell("Number") and cell("Printing")):
+        return None
+    try:
+        price = float(cell("TCG Market Price"))
+    except ValueError:
+        return None
+    product_id = cell("Product ID")
+    return Printing(cell("Product Name"), set_name, cell("Number"), cell("Rarity"), cell("Printing"),
+                    price, int(product_id) if product_id.isdigit() else 0)
+
+
 # ── Download ───────────────────────────────────────────────────────────────────
 
 def _results(path: str) -> list[dict]:
@@ -63,16 +89,18 @@ def _results(path: str) -> list[dict]:
 
 
 def _set_products(group: dict) -> dict[str, dict]:
-    """Every numbered card product of one TCGplayer set, with its prices per
-    finish. Sealed products have no number and are left out."""
+    """Every card product of one TCGplayer set, with its prices per finish.
+    Products without a card number (sealed boxes, inserts) are left out, apart
+    from the Ink Drop tokens, which never have one."""
     products: dict[str, dict] = {}
     for p in _results(f"{group['groupId']}/products"):
         extra = {e.get("name"): e.get("value") for e in p.get("extendedData") or []}
-        if extra.get("Number"):
+        name = p.get("name") or ""
+        if extra.get("Number") or name.startswith("Ink Drop"):
             products[str(p["productId"])] = {
-                "name": p.get("name", ""), "set_name": group.get("name", ""),
+                "name": name, "set_name": group["name"],
                 "set_code": group.get("abbreviation") or "",
-                "number": extra["Number"], "rarity": extra.get("Rarity") or "", "prices": {},
+                "number": extra.get("Number") or "", "rarity": extra.get("Rarity") or "", "prices": {},
             }
     for row in _results(f"{group['groupId']}/prices"):
         product = products.get(str(row.get("productId")))
@@ -81,27 +109,59 @@ def _set_products(group: dict) -> dict[str, dict]:
     return products
 
 
-def fetch_price_table() -> dict:
-    """Download every Lorcana product and price (cached 24h).
+def _products_of(table: dict, set_name: str) -> dict[str, dict]:
+    return {pid: p for pid, p in table["products"].items() if p["set_name"] == set_name}
 
-    Returns {"products": {product id: product}, "failed_sets": [set name]}. If
-    some sets failed, the rest is still used, but only cached for a few
-    minutes. Raises PricesUnavailable if nothing could be downloaded.
+
+def _refresh_table(old: dict) -> dict:
+    """A new table: sets downloaded within 24h are kept, the others downloaded
+    again. A set that fails keeps its older prices, if there are any."""
+    now = _cache.now()
+    try:
+        groups = [g for g in _results("groups") if g.get("name")]
+        reachable = True
+    except Exception:
+        groups, reachable = old["groups"], False
+    table = {"groups": groups, "products": {}, "fetched": {}, "stale_sets": {}, "failed_sets": []}
+    for group in groups:
+        name = group["name"]
+        fetched = old["fetched"].get(name)
+        if fetched is None or now - fetched > _cache._TTL:
+            try:
+                if not reachable:
+                    raise PricesUnavailable
+                table["products"].update(_set_products(group))
+                table["fetched"][name] = now
+                continue
+            except Exception:
+                if fetched is None:
+                    table["failed_sets"].append(name)
+                    continue
+                table["stale_sets"][name] = date.fromtimestamp(fetched).isoformat()
+        table["products"].update(_products_of(old, name))
+        table["fetched"][name] = fetched
+    return table
+
+
+def fetch_price_table() -> dict:
+    """Every Lorcana product and price, downloaded once a day.
+
+    The keys to use are "products" ({product id: product}), "failed_sets"
+    ([set without prices]) and "stale_sets" ({set: day its prices are from},
+    for sets whose download failed today). If any set failed, only those are
+    tried again after a few minutes. Raises PricesUnavailable if there are no
+    prices at all.
     """
     table = _cache.get(_TABLE_KEY)
     if table is None:
-        table = {"products": {}, "failed_sets": []}
-        try:
-            groups = _results("groups")
-        except Exception:
-            groups = []
-        for group in groups:
-            try:
-                table["products"].update(_set_products(group))
-            except Exception:
-                table["failed_sets"].append(group.get("name", ""))
-        incomplete = table["failed_sets"] or not table["products"]
-        _cache.set(_TABLE_KEY, table, **({"ttl": _cache.SHORT_TTL} if incomplete else {}))
+        table = _refresh_table(_cache.get(_TABLE_KEY, allow_expired=True)
+                               or {"groups": [], "products": {}, "fetched": {}})
+        if table["failed_sets"] or table["stale_sets"] or not table["products"]:
+            ttl = _cache.SHORT_TTL
+        else:
+            oldest = min(table["fetched"].values())
+            ttl = max(_cache._TTL - (_cache.now() - oldest), _cache.SHORT_TTL)
+        _cache.set(_TABLE_KEY, table, ttl=ttl)
     if not table["products"]:
         raise PricesUnavailable("could not download TCGplayer prices from tcgcsv.com")
     return table
@@ -166,8 +226,9 @@ class PriceBook:
     """Every priced printing, looked up by card name in any spelling."""
 
     def __init__(self, lj_cards: list[dict], table: dict):
-        #: Sets whose prices could not be downloaded this time.
+        #: Sets without prices, and sets with prices from an earlier day.
         self.failed_sets: list[str] = table["failed_sets"]
+        self.stale_sets: dict[str, str] = table["stale_sets"]
         self._printings: dict[str, list[Printing]] = {}
         self._unmatched: dict[str, list[str]] = {}
         matched, unmatched = _match_products(lj_cards, table["products"])
@@ -202,3 +263,44 @@ class PriceBook:
 def load_price_book(lj_cards: list[dict]) -> PriceBook:
     """Today's prices for the given LorcanaJSON cards. Raises PricesUnavailable."""
     return PriceBook(lj_cards, fetch_price_table())
+
+
+# ── Text for the tools ─────────────────────────────────────────────────────────
+
+def outage_notes(failed_sets: list[str], stale_sets: dict[str, str]) -> list[str]:
+    """Notes naming the sets whose prices are missing or from an earlier day."""
+    notes = []
+    if stale_sets:
+        listed = ", ".join(f"{name} ({day})" for name, day in stale_sets.items())
+        notes.append(f"_Today's prices could not be downloaded for these sets, so theirs are "
+                     f"from an earlier day: {listed}._")
+    if failed_sets:
+        notes.append(f"_Prices are missing for these sets, because the download failed: "
+                     f"{', '.join(failed_sets)}. Try again in a few minutes._")
+    return notes
+
+
+def printing_lines(book: PriceBook, name: str) -> list[str]:
+    """Markdown table of every priced printing of one card, cheapest first.
+    Empty if none has a price."""
+    printings = book.printings(name)
+    if not printings:
+        return []
+    return ["", "**Price of every printing**", "",
+            "| Set | # | Rarity | Finish | Price |", "|---|---|---|---|---|",
+            *(f"| {p.set_name} | #{_number(p.number)} | {p.rarity} | {p.finish} | ${p.price:.2f} |"
+              for p in printings)]
+
+
+def price_notes(book: PriceBook, names: list[str]) -> list[str]:
+    """Where the prices of these cards come from, and what they leave out."""
+    unmatched = [product for name in names for product in book.unmatched(name)]
+    gaps = outage_notes(book.failed_sets, book.stale_sets)
+    if unmatched:
+        gaps.insert(0, "_Not priced, because the exact printing couldn't be confirmed: "
+                       + "; ".join(unmatched) + "._")
+    if not any(book.cheapest(name) for name in names):
+        return gaps
+    complete = "" if gaps else " No other printing or finish is cheaper."
+    return [f"_{SOURCE}, a daily snapshot, not a quote. \"Cheapest\" names the exact "
+            f"printing.{complete}_", *gaps]

@@ -275,7 +275,27 @@ class TestEnrichCsvRefreshPrices:
              patch("lorcana_mcp.enricher.fetch_price_table", side_effect=PricesUnavailable("down")):
             out = enrich_csv(str(raw), refresh_prices=True)
         assert "Enrichment complete" in out
-        assert "0/1 (1 kept the old price: TCGplayer prices could not be downloaded)" in out
+        assert "0/1 (1 kept the old price: 1 because prices could not be downloaded)" in out
+
+    def test_failed_and_stale_sets_are_named(self, tmp_path):
+        from lorcana_mcp.server import enrich_csv
+        raw = _write_raw_csv(tmp_path)
+        with patch("lorcana_mcp.enricher.load_all_data", return_value=({}, {}, [])), \
+             patch("lorcana_mcp.enricher.fetch_price_table", return_value=price_table(
+                 {}, failed_sets=["The First Chapter"], stale_sets={"Fabled": "2026-12-22"})):
+            out = enrich_csv(str(raw), refresh_prices=True)
+        assert "0/1 (1 kept the old price: 1 because prices could not be downloaded)" in out
+        assert "Prices are missing for these sets, because the download failed: The First Chapter" in out
+        assert "Fabled (2026-12-22)" in out
+
+    def test_price_keeps_two_decimals(self, tmp_path):
+        from lorcana_mcp.enricher import enrich_csv
+        raw = _write_raw_csv(tmp_path, product_id="692010")
+        with patch("lorcana_mcp.enricher.load_all_data", return_value=({}, {}, [])), \
+             _prices({692010: 0.2}):
+            result = enrich_csv(str(raw), refresh_prices=True)
+        with open(result["enriched_path"]) as f:
+            assert next(csv.DictReader(f))["TCG Market Price"] == "0.20"
 
     def test_refresh_prices_overwrites_market_price(self, tmp_path):
         from lorcana_mcp.enricher import enrich_csv

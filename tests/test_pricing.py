@@ -7,7 +7,10 @@ from unittest.mock import patch
 import pytest
 
 from lorcana_mcp import cache, pricing
-from lorcana_mcp.pricing import PriceBook, PricesUnavailable, fetch_price_table, product_price
+from lorcana_mcp.pricing import (
+    PriceBook, PricesUnavailable, fetch_price_table, outage_notes, price_notes, printing_lines,
+    product_price, saved_printing,
+)
 
 from .price_helpers import price_table, product
 
@@ -93,6 +96,49 @@ class TestFetchPriceTable:
         assert fetch.call_count == calls
 
 
+    @pytest.mark.parametrize("down", [
+        ["2/products"], ["2/prices"], ["groups"], ["1/prices", "2/prices"]])
+    def test_failed_set_keeps_its_earlier_prices(self, down):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 1_000_000.0
+            with _feed():
+                fetch_price_table()
+            t.time.return_value += 25 * 3600
+            with _feed(down=down):
+                table = fetch_price_table()
+            assert set(table["products"]) == {"10", "20"}
+            assert table["products"]["20"]["prices"]["Normal"] == 0.06
+            assert "Set Two" in table["stale_sets"] and table["failed_sets"] == []
+            assert table["stale_sets"]["Set Two"].startswith("1970-01-1")
+            t.time.return_value += cache.SHORT_TTL + 1
+            with _feed():
+                assert fetch_price_table()["stale_sets"] == {}
+
+    def test_retry_downloads_only_the_failed_set(self):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 1_000_000.0
+            with _feed(down=["2/prices"]):
+                fetch_price_table()
+            t.time.return_value += cache.SHORT_TTL + 1
+            with _feed() as fetch:
+                fetch_price_table()
+            urls = [c.args[0].split("/71/")[1] for c in fetch.call_args_list]
+            assert urls == ["groups", "2/products", "2/prices"]
+            t.time.return_value = 1_000_000.0 + 86_401  # Set One is now a day old
+            with _feed() as fetch:
+                fetch_price_table()
+            assert fetch.called
+
+    def test_ink_drop_tokens_have_prices_without_a_number(self):
+        def fetch(url):
+            if url.endswith("groups"):
+                return json.dumps({"results": _GROUPS[:1]}).encode()
+            return json.dumps({"results": [{"productId": 7, "name": "Ink Drop", "extendedData": [],
+                                            "subTypeName": "Normal", "marketPrice": 0.2}]}).encode()
+        with patch("lorcana_mcp.pricing._fetch", side_effect=fetch):
+            assert product_price(fetch_price_table(), 7, "Normal", "") == 0.2
+
+
 # ── product_price ──────────────────────────────────────────────────────────────
 
 def test_product_price_needs_the_same_finish_and_number():
@@ -171,3 +217,53 @@ def test_load_price_book_reads_the_table():
     with _feed():
         book = pricing.load_price_book([_card("Card 1", "1", 5, 10)])
     assert book.cheapest("Card 1").price == 0.06
+
+
+# ── saved_printing ─────────────────────────────────────────────────────────────
+
+_SAVED = {"Product ID": "5", "Product Name": _NAME, "Set Name": "Wilds Unknown", "Number": "40/204",
+          "Rarity": "Uncommon", "Printing": "Cold Foil", "TCG Market Price": "1.25"}
+
+
+def test_saved_printing_names_the_exact_printing():
+    saved = saved_printing(_SAVED)
+    assert (saved.label, saved.price) == ("Wilds Unknown #40, Cold Foil", 1.25)
+
+
+@pytest.mark.parametrize("change", [
+    {"Rarity": "Enchanted"}, {"Rarity": "Epic"}, {"Rarity": "Iconic"}, {"Rarity": "Promo"},
+    {"Set Name": "Illumineer's Quest: The Great Hunny Rescue"}, {"TCG Market Price": ""}, {"Number": ""},
+])
+def test_saved_printing_skips_copies_that_cost_more_than_the_card(change):
+    assert saved_printing({**_SAVED, **change}) is None
+
+
+# ── text ───────────────────────────────────────────────────────────────────────
+
+def _book(products, **table):
+    return PriceBook([_card(_NAME, "12", 40, 1)], price_table(products, **table))
+
+
+def test_printing_lines_lists_every_finish():
+    book = _book({1: product(_NAME, {"Normal": 0.1, "Cold Foil": 1.0}, number="40/204", **_WU)})
+    assert printing_lines(book, _NAME)[-2:] == [
+        "| Wilds Unknown | #40 | Common | Normal | $0.10 |",
+        "| Wilds Unknown | #40 | Common | Cold Foil | $1.00 |"]
+    assert printing_lines(book, "Someone Else") == []
+
+
+def test_price_notes_claims_cheapest_only_when_nothing_is_left_out():
+    card = {1: product(_NAME, {"Normal": 0.1}, number="40/204", **_WU)}
+    promo = {2: product(_NAME, {"Holofoil": 9.0}, number="4", **_PROMO)}
+    claim = "No other printing or finish is cheaper"
+    assert claim in price_notes(_book(card), [_NAME])[0]
+    for book in (_book({**card, **promo}), _book(card, failed_sets=["Fabled"]),
+                 _book(card, stale_sets={"Fabled": "2026-12-22"})):
+        assert claim not in " ".join(price_notes(book, [_NAME]))
+
+
+def test_outage_notes_name_and_date_the_sets():
+    notes = outage_notes(["Fabled"], {"Winterspell": "2026-12-22"})
+    assert "from an earlier day: Winterspell (2026-12-22)" in notes[0]
+    assert "Fabled" in notes[1]
+    assert outage_notes([], {}) == []

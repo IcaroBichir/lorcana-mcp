@@ -58,7 +58,7 @@ Fourteen tools are available in Claude once the server is running:
 | `enrich_csv`          | Enriches a raw TCGPlayer export with Ink, Cost, Type, Subtypes, STR/WIL/Lore, Inkable, Keywords, and Abilities. Writes an enriched CSV and a dreamborn.ink-ready import file next to the input. `refresh_prices=True` also sets TCG Market Price to today's TCGplayer price of each exact printing. |
 | `lookup_card`         | Looks up any card by name. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
 | `resolve_card`        | Fuzzy-resolves an informal, misspelled, or subtitle-less card name (e.g. "goofy musketeer", "elsa"). Returns a single confident match, a ranked top-3 to disambiguate, or nothing found. |
-| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and the cheapest printing on TCGplayer (price, number, finish). Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
+| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and the cheapest printing on TCGplayer. For a single card it also lists the price of every printing and finish. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
 | `search_cards`        | Searches the full card pool by color, type, rarity, set, cost range, keyword, ability text, or subtype — with pagination. |
 | `find_song_synergies` | Finds every character that can sing a given song (or a raw cost threshold), split into Singer-keyword discount picks and plain cost-qualifiers. Optionally flags which ones you own. |
 | `filter_collection`   | Filters your collection to cards legal in a given format: `core`, `infinity`, `core_zh`, `core_ja`, or `poorcana`. |
@@ -250,7 +250,7 @@ The review replays the game: lore, ink and both boards, your hand (from your own
 
 > "How much would it cost to finish this Amber/Steel list?"
 
-Same deck list format as `analyze_deck`. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. Cards you're short on are priced at their cheapest printing on TCGplayer today, and each line names that printing (set, number, finish), since gameplay is identical across printings. Prices come from [tcgcsv.com](https://tcgcsv.com), a daily mirror, and are cached for 24h, so the first call takes a few seconds longer. If a live price isn't available, the price saved in your CSV is used and marked as such.
+Same deck list format as `analyze_deck`. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. Cards you're short on are priced at their cheapest printing on TCGplayer today, and each line names that printing (set, number, finish), since gameplay is identical across printings. Prices come from [tcgcsv.com](https://tcgcsv.com), a daily mirror, and are cached for 24h, so the first call of the day takes about 10 seconds longer. If a set can't be downloaded, its last prices are used and dated. A card without any TCGplayer price uses the price saved in your CSV, marked as such, but never that of an Enchanted, Epic, Iconic or promo copy.
 
 ---
 
@@ -282,7 +282,7 @@ The enricher adds these 10 columns to the raw TCGPlayer export:
 | [duels.ink](https://duels.ink) | All sets | Format legality, card images |
 | [tcgcsv.com](https://tcgcsv.com) | All sets | TCGplayer products and market prices (daily mirror) |
 
-Card data is fetched live and cached locally for 24 hours at `~/.cache/lorcana-mcp/`. If LorcanaJSON is unreachable, the server falls back to a **bundled card snapshot** (`lorcana_mcp/data/allcards_fallback.json.gz`, refreshed each release). An earlier download, even an expired one, is used before that snapshot, and the live data is tried again every few minutes. Manage the cache with the CLI:
+Card data is fetched live and cached locally for 24 hours at `~/.cache/lorcana-mcp/`. If LorcanaJSON is unreachable, the server falls back to a **bundled card snapshot** (`lorcana_mcp/data/allcards_fallback.json.gz`, refreshed each release). Your last download is used instead if it is newer than that snapshot, and the live data is tried again every few minutes. Manage the cache with the CLI:
 
 ```bash
 lorcana-mcp cache stats   # show entry count, expiry status, and file size

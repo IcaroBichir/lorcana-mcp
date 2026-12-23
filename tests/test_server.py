@@ -165,7 +165,13 @@ def test_list_printings_prices_shown():
     out = _run_lp("Milo Thatch", prices={111: 4.03, 112: 80.0, 113: 0.5})
     assert "$4.03 (Set 12 #82, Cold Foil)" in out
     assert "$0.50 (Set 3 #80, Cold Foil)" in out
-    assert "$80.00" not in out
+    assert "$80.00" not in out  # several cards: only the cheapest printing of each
+
+
+def test_list_printings_single_card_lists_every_price():
+    out = _run_lp("Milo Thatch - Getting His Hands Dirty", prices={111: 4.03, 112: 80.0})
+    assert "| Set 12 | #82 | Common | Cold Foil | $4.03 |" in out
+    assert "| Set 12 | #230 | Common | Cold Foil | $80.00 |" in out
 
 
 def test_list_printings_unknown_fmt_rejected():
@@ -544,29 +550,36 @@ class TestWhatAmIMissing:
         assert "missing 3 ($1.11: 3 × $0.37, Winterspell #1, Normal)" in result
         assert "TCGplayer market price (via tcgcsv.com)" in result
 
+    _OWNED = {"Product Name": "Goofy - Musketeer", "Set Name": "Winterspell", "Number": "9/204",
+              "Rarity": "Common", "Printing": "Normal", "Add to Quantity": "1"}
+
     def test_saved_csv_price_used_and_marked_when_live_prices_are_down(self, csv_file):
         path = csv_file([
-            {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "5.00"},
-            {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "1.25"},
+            {**self._OWNED, "Printing": "Cold Foil", "TCG Market Price": "5.00"},
+            {**self._OWNED, "TCG Market Price": "1.25"},
         ])
         result = self._run(path, "4x Goofy - Musketeer", side_effect=PricesUnavailable("down"))
-        assert "$2.50: 2 × $1.25, saved price from your collection file, not live" in result
+        assert "$2.50: 2 × $1.25, Winterspell #9, Normal — price saved in your collection file" in result
         assert "Could not fetch live TCGplayer prices" in result
         assert "TCGplayer market price (via" not in result
 
+    def test_enchanted_copy_never_prices_the_missing_ones(self, csv_file):
+        path = csv_file([{**self._OWNED, "Rarity": "Enchanted", "TCG Market Price": "58.73"}])
+        result = self._run(path, "4x Goofy - Musketeer", side_effect=PricesUnavailable("down"))
+        assert "missing 3 (price unknown)" in result
+        assert "58.73" not in result
+
     def test_card_without_live_price_falls_back_alone(self, csv_file):
-        path = csv_file([
-            {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "2.50"},
-        ])
+        path = csv_file([{**self._OWNED, "TCG Market Price": "2.50"}])
         result = self._run(path, "4x Goofy - Musketeer\n2x Elsa - Spirit of Winter",
                            return_value=flat_price_book(["Elsa - Spirit of Winter"], 1.0))
-        assert "3 × $2.50, saved price" in result
-        assert "2 × $1.00, Winterspell #1, Normal" in result
+        assert "3 × $2.50, Winterspell #9, Normal — price saved" in result
+        assert "2 × $1.00, Winterspell #1, Normal)" in result
 
     def test_sets_without_prices_are_named(self, csv_file):
         book = PriceBook([], price_table({}, failed_sets=["Fabled"]))
         result = self._run(csv_file([]), "1x Goofy - Musketeer", return_value=book)
-        assert "could not be downloaded" in result and "Fabled" in result
+        assert "Prices are missing for these sets" in result and "Fabled" in result
 
 
 # ── enrich_csv — missing file ──────────────────────────────────────────────────

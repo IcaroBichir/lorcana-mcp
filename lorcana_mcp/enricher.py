@@ -102,8 +102,9 @@ def enrich_csv(
 
     Returns a dict with keys: enriched_path, dreamborn_path, total_rows,
     cache_hits, api_fetches, unmatched, fill_rates, prices_refreshed
-    (None if refresh_prices was False), prices_unavailable (True if they
-    couldn't be downloaded).
+    (None if refresh_prices was False), prices_unavailable (True if there were
+    no prices at all), failed_sets and stale_sets (see pricing.fetch_price_table)
+    and prices_failed_rows (rows kept as they were because their set failed).
     """
     inp = Path(input_path)
     out_dir = Path(output_dir) if output_dir else inp.parent
@@ -139,6 +140,7 @@ def enrich_csv(
     unmatched: list[str] = []
     out_rows: list[dict] = []
     prices_refreshed = 0
+    prices_failed_rows = 0
 
     for row in rows:
         set_name = row["Set Name"].strip()
@@ -171,8 +173,10 @@ def enrich_csv(
             price = product_price(price_table, row.get("Product ID") or "",
                                   (row.get("Printing") or "").strip(), row["Number"])
             if price is not None:
-                out["TCG Market Price"] = str(price)
+                out["TCG Market Price"] = f"{price:.2f}"
                 prices_refreshed += 1
+            elif set_name in price_table["failed_sets"]:
+                prices_failed_rows += 1
 
         out_rows.append(out)
 
@@ -206,6 +210,9 @@ def enrich_csv(
         "fill_rates": fill,
         "prices_refreshed": prices_refreshed if refresh_prices else None,
         "prices_unavailable": refresh_prices and price_table is None,
+        "prices_failed_rows": prices_failed_rows,
+        "failed_sets": price_table["failed_sets"] if price_table else [],
+        "stale_sets": price_table["stale_sets"] if price_table else {},
     }
 
 

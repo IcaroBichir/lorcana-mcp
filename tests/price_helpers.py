@@ -10,8 +10,9 @@ def product(name, prices, number="1/204", set_name="Winterspell", set_code="11",
             "rarity": rarity, "prices": prices}
 
 
-def price_table(products, failed_sets=()):
-    return {"products": {str(pid): p for pid, p in products.items()}, "failed_sets": list(failed_sets)}
+def price_table(products, failed_sets=(), stale_sets=None):
+    return {"products": {str(pid): p for pid, p in products.items()},
+            "failed_sets": list(failed_sets), "stale_sets": stale_sets or {}}
 
 
 def flat_price_book(names, price):
