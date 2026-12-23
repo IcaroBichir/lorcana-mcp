@@ -2203,7 +2203,7 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player:
     if not deck_text.strip() and deck_path.strip():
         try:
             deck_text = read_deck_file(deck_path.strip())
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
             return f"Couldn't read deck_path: {e}"
     try:
         result = _analyze_log(log, deck_text, player=player)

@@ -369,18 +369,38 @@ def _is_deck_block(text: str) -> bool:
 
 def _deck_lines_in_prose(text: str) -> str:
     """The list-shaped lines and section headers of a file that is mostly
-    something else. Markdown headings such as "## Sideboard" count as headers."""
-    kept = []
+    something else.
+
+    Markdown headings such as "## Sideboard" count as headers, and the next
+    heading of the same or a higher level ends that sideboard. "Name x4" lines
+    are used only when nothing in the file is written as "4x Name", because
+    notes often repeat a card with its count."""
+    kept, loose = [], []
+    side_level = 0
     for raw in text.splitlines():
         line = _HEADING_RE.sub("", raw).strip()
-        is_heading = line != raw.strip()
-        kind = "skip" if line.startswith("|") else _line_kind(line)
-        if kind == "header" or (
-            kind == "card" and not is_heading
-            and (_PROSE_QTY_RE.match(line) or (" - " in line and len(line) <= 80))
-        ):
+        level = len(raw.strip()) - len(raw.strip().lstrip("#"))
+        kind = _line_kind(line)
+        ends_side = side_level and level and level <= side_level
+        if kind == "header":
+            words = _header_words(_quantity_splits(line)[0][1] if _quantity_splits(line) else line)
+            if words & _SIDEBOARD_WORDS:
+                side_level = level or 7
+            elif ends_side or words & _MAIN_DECK_WORDS:
+                line, side_level = "Deck", 0
             kept.append(line)
-    return "\n".join(kept)
+            loose.append(line)
+        elif level:
+            if ends_side:
+                kept.append("Deck")
+                loose.append("Deck")
+                side_level = 0
+        elif kind == "card":
+            if _PROSE_QTY_RE.match(line):
+                kept.append(line)
+            elif " - " in line and len(line) <= 80 and line[0] not in "-*>":
+                loose.append(line)
+    return "\n".join(kept if any(_line_kind(k) == "card" for k in kept) else loose)
 
 
 def read_deck_file(path: str) -> str:
@@ -402,6 +422,8 @@ def read_deck_file(path: str) -> str:
         if _is_deck_block(m.group(1)):
             heads = re.findall(r"^#+\s*(.+)$", text[:m.start()], re.M)
             blocks.append((heads[-1] if heads else "", m.group(1)))
+    # Blocks where every line is a card come first (the sort is stable).
+    blocks.sort(key=lambda b: any(_line_kind(line) == "other" for line in b[1].splitlines()))
     for head, body in blocks:
         if "import" in head.lower() and not _STALE_HEADING.search(head):
             return body
@@ -410,5 +432,6 @@ def read_deck_file(path: str) -> str:
         return fresh[0]
     if blocks:
         return blocks[0][1]
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("|"))
     has_headings = any(_HEADING_RE.match(line) for line in text.splitlines())
     return text if _is_deck_block(text) and not has_headings else _deck_lines_in_prose(text)

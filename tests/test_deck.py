@@ -372,3 +372,32 @@ class TestReadDeckFile:
 
     def test_prose_is_not_a_deck(self, tmp_path):
         assert self._sections(tmp_path, "# Notes\n\nNothing here yet.\nSoon.\n", "n.md") == ([], [])
+
+    @pytest.mark.parametrize("notes", [
+        "**Elsa - Ice Maker (4)**\nGood.", "- Goofy - Musketeer x3", "**Elsa - Ice Maker** (x4)", "Elsa - Ice Maker (4)",
+    ])
+    def test_notes_that_repeat_a_card_do_not_count_twice(self, tmp_path, notes):
+        text = f"# Deck\n\n{self.LIST}\n## Why\n\n{notes}\n"
+        assert self._sections(tmp_path, text, "deck.md") == ([(4, "Elsa - Ice Maker"), (3, "Goofy - Musketeer")], [])
+
+    @pytest.mark.parametrize("heading", ["## Import list", "## Characters", "## Main deck (7)", "# Deck"])
+    def test_the_next_heading_ends_the_sideboard(self, tmp_path, heading):
+        text = f"# Notes\n## Sideboard\n2x Dale - Ready for His Shot\n\n{heading}\n{self.LIST}"
+        main, side = self._sections(tmp_path, text, "deck.md")
+        assert sum(q for q, _ in main) == 7
+        assert side == [(2, "Dale - Ready for His Shot")]
+
+    def test_a_subheading_stays_in_the_sideboard(self, tmp_path):
+        text = f"# Deck\n{self.LIST}\n## Sideboard\n### Characters\n2x Dale - Ready for His Shot\n"
+        assert self._sections(tmp_path, text, "deck.md")[1] == [(2, "Dale - Ready for His Shot")]
+
+    @pytest.mark.parametrize("junk", [
+        "2x Elsa - Ice Maker\n2x Goofy - Musketeer\nfor\n4x Dale - Ready for His Shot\n",
+        "3 ink spent\n2 lore\nok\n",
+    ])
+    def test_a_clean_block_beats_a_mixed_one(self, tmp_path, junk):
+        text = f"## Changes\n```\n{junk}```\n\n## Deck\n```\n{self.LIST}```\n"
+        assert sum(q for q, _ in self._sections(tmp_path, text, "deck.md")[0]) == 7
+
+    def test_table_rows_are_not_cards(self, tmp_path):
+        assert len(self._sections(tmp_path, self.LIST + "| Elsa - Ice Maker | 4 |\n")[0]) == 2
