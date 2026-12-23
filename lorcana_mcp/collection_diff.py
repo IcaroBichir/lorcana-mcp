@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .api import card_full_name, card_index, card_key, is_card_name, is_quest_only_row, match_card
-from .collection import missing_price_notes, price_missing_entries, price_text
+from .collection import missing_price_notes, price_missing_entries, price_text, read_quantity
 from .deck import parse_deck_list, read_deck_file, what_am_i_missing
 from .names import name_key, strip_promo_suffix
 from .pricing import Printing, fetch_price_table, outage_notes, product_price, saved_printing
@@ -24,7 +24,6 @@ _ENRICHED = ("Card Type", "Ink Cost")
 #: Below this share of the old copies still present, the files probably aren't
 #: two exports of one collection.
 _SAME_COLLECTION = 0.8
-_THOUSANDS_RE = re.compile(r"\d{1,3}(,\d{3})+")
 _NUMBERING_RE = re.compile(r"(?m)^\s*\d+[.)]\s+")  # "1. Elsa", "2) Anna"
 _TOP_VALUE = 10
 _MAX_LINES = 40  # per list in the reply
@@ -142,25 +141,11 @@ def read_rows(path: str) -> tuple[list[dict], bool]:
     return rows, all(c in columns for c in _ENRICHED)
 
 
-def _quantity(row: dict) -> int | None:
-    """Copies in one row: 0 if blank, None if it isn't a whole number."""
-    text = _cell(row, "Add to Quantity")
-    if not text:
-        return 0
-    if _THOUSANDS_RE.fullmatch(text):
-        text = text.replace(",", "")
-    try:
-        number = float(text)
-    except ValueError:
-        return None
-    return int(number) if number >= 0 and number.is_integer() else None
-
-
 def bad_quantities(path: str, rows: list[dict]) -> list[str]:
     """One "file line N, name: 'value'" for every quantity that can't be read."""
     return [f"{Path(path).name} line {line}, {_cell(row, 'Product Name')}: "
             f"'{_cell(row, 'Add to Quantity')}'"
-            for line, row in enumerate(rows, 2) if _quantity(row) is None]
+            for line, row in enumerate(rows, 2) if read_quantity(row) is None]
 
 
 def _usable(price: float) -> bool:
@@ -177,7 +162,7 @@ def _price(row: dict) -> float | None:
 
 def _holding(row: dict) -> Holding:
     return Holding(_cell(row, "Set Name"), _cell(row, "Number"), _cell(row, "Printing"),
-                   _cell(row, "Condition"), _cell(row, "Product ID"), _quantity(row) or 0, _price(row))
+                   _cell(row, "Condition"), _cell(row, "Product ID"), read_quantity(row) or 0, _price(row))
 
 
 def _printing_id(h: Holding) -> tuple:
