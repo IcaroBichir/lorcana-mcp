@@ -306,5 +306,12 @@ def test_a_late_turn_gets_its_own_row():
     assert "drawn the whole deck" in _call(copies=4, by_turn=1_000_000_000)
 
 
+def test_the_headline_uses_the_mulligan():
+    reply = _call(copies=4, by_turn=3, mulligan=7)
+    headline = reply.splitlines()[0]
+    assert "**71.44%** to have at least 1 of the wanted card by your turn 3 (48.75% with no mulligan)" in headline
+    assert "| 3 | 2 | 26.23% | 45.90% | 60.57% | 71.44% |" in reply
+
+
 def test_tool_reports_a_missing_file(tmp_path):
     assert _call(cards=["Stitch"], deck_path=str(tmp_path / "no.md")).startswith("Couldn't read deck_path")
