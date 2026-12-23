@@ -247,7 +247,7 @@ class State:
     starting_hand: list[str] = field(default_factory=list)
     undo_count: int = 0
     unmarked_undos: int = 0     # the part of undo_count the log had no line for
-    lore_losses: int = 0        # lines that took lore away so far
+    lore_losses: Counter = field(default_factory=Counter)   # side -> times it lost lore
     free_next: set = field(default_factory=set)     # cards an effect is about to play for free
     hint: dict = field(default_factory=dict)        # card -> side, for the current challenge
     banish_log: list = field(default_factory=list)
@@ -325,6 +325,20 @@ class GameLog:
     def _lore_set(self, side: str, new: int) -> None:
         self.s.lore[side] = new
 
+    def _lore_losers(self, line: str) -> tuple[str, ...]:
+        """Who lost lore on this line. Both players when it isn't clear."""
+        arrow = re.search(r"\((\d+) -> (\d+)\)", line)
+        falls = bool(arrow) and int(arrow.group(2)) < int(arrow.group(1))
+        if not falls and not _LORE_LOSS.search(line):
+            return ()
+        if m := re.match(r"^(You|Opponent) (?:loses?|lost) ", line):
+            return (_SIDE[m.group(1)],)
+        if falls:
+            had = tuple(sd for sd in (YOU, OPP) if self.s.lore[sd] == int(arrow.group(1)))
+            if len(had) == 1:
+                return had
+        return (YOU, OPP)
+
     def _restore(self, index: int, unmarked: bool = False) -> None:
         """Go back to just before the action at `index` of the undo stack."""
         undone = self.s.undo_count + 1
@@ -338,7 +352,7 @@ class GameLog:
 
         The only trace is that lore jumps back: a new quest starts from the
         same lore as an earlier quest this turn. Losing lore to a card looks
-        the same, so nothing is rolled back if a loss was logged in between.
+        the same, so nothing is rolled back if that player lost lore in between.
         Anything logged after the undone quest goes with it.
         """
         if start_lore >= self.s.lore[side]:
@@ -346,7 +360,7 @@ class GameLog:
         for i in range(len(self._undo_stack) - 1, -1, -1):
             snap = self._undo_stack[i]
             if snap.side == side and snap.quest_from == start_lore:
-                if snap.state.lore_losses == self.s.lore_losses:
+                if snap.state.lore_losses[side] == self.s.lore_losses[side]:
                     self._restore(i, unmarked=True)
                 return
 
@@ -391,8 +405,7 @@ class GameLog:
                 self._restore(-1)
             return
 
-        if _LORE_LOSS.search(line):
-            s.lore_losses += 1
+        s.lore_losses.update(self._lore_losers(line))
 
         if m2 := re.match(r"^Your starting hand: (.+)$", line):
             s.starting_hand = split_card_list(m2.group(1), self.cards)
@@ -610,8 +623,6 @@ class GameLog:
         # Lore from abilities/locations: "(a -> b)" without a quest.
         if mm := re.search(r"\((\d+) -> (\d+)\)", line):
             a, b = int(mm.group(1)), int(mm.group(2))
-            if b < a:
-                s.lore_losses += 1
             side = None
             if "grants You " in line:
                 side = YOU

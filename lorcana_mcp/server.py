@@ -2135,9 +2135,9 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player:
 
     What it does: replays the log to track lore, ink, your hand (you see your
     own draws), both boards and every banish with its cause. It rolls back
-    undone actions first, including undone quests the log doesn't mark. If
-    parts of the log can't be understood, the report starts with a warning;
-    pass it on. Reports:
+    undone actions first, including undone quests that show up only as lore
+    jumping back. If parts of the log can't be understood, the report starts
+    with a warning; pass it on. Reports:
       - result, turns, on the play/draw, mulligans;
       - a per-turn table of your ink, plays (ink paid vs. available), songs,
         quests and the lore race;

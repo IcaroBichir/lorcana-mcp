@@ -330,6 +330,26 @@ class TestUndo:
         assert r["state"].undo_count == 0
         assert r["state"].lore[YOU] == 1
 
+    @pytest.mark.parametrize("loss", [
+        "Jasmine - Rebellious Princess's YOU'LL NEVER MISS IT loses 1 [LORE] (2 -> 1)",
+        "Opponent lost 1 [LORE]",
+    ])
+    def test_undo_found_when_the_quest_cost_the_opponent_lore(self, all_cards, loss):
+        quest = "You quested with Jasmine - Rebellious Princess (+1 [LORE], 0 -> 1)"
+        log = "\n".join(["--- Turn 1 ---", "Opponent's turn begins",
+                         "Opponent quested with Stitch - Rock Star (+2 [LORE], 0 -> 2)",
+                         "--- Turn 2 ---", "Your turn begins", quest, loss, quest, loss])
+        r = analyze_game_log(log, card_index=all_cards)
+        assert len(turn(r, 2).quests) == 1 and r["state"].undo_count == 1
+
+    def test_unclear_loss_counts_for_both_players(self, all_cards):
+        r = replay(all_cards,
+                   "You quested with Stitch - Rock Star (+2 [LORE], 0 -> 2)",
+                   "Some Card's ABILITY loses 2 [LORE]",
+                   "You quested with Stitch - New Dog (+1 [LORE], 0 -> 1)")
+        assert r["state"].lore_losses == {YOU: 1, OPP: 1}
+        assert r["state"].undo_count == 0
+
     def test_lower_start_lore_without_a_matching_quest_is_not_an_undo(self, all_cards):
         r = replay(all_cards,
                    "You quested with Stitch - Rock Star (+3 [LORE], 2 -> 5)",
