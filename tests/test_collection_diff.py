@@ -1,0 +1,216 @@
+"""compare_collections: what changed between two exports, and what it means."""
+from __future__ import annotations
+
+import asyncio
+import csv
+
+import pytest
+
+from lorcana_mcp import collection_diff as cd
+from lorcana_mcp.server import mcp
+
+from .price_helpers import flat_price_book, price_table, product
+
+_COLUMNS = ["Product ID", "Set Name", "Product Name", "Number", "Rarity", "Condition", "Printing",
+            "TCG Market Price", "Add to Quantity", "Ink Cost", "Card Type"]
+_CARDS = [
+    {"fullName": name, "name": name.split(" - ")[0], "setCode": "11", "number": number}
+    for number, name in enumerate(
+        ["Elsa - Snow Queen", "Elsa - Queen Regent", "Olaf - Friendly Snowman",
+         "Héctor Rivera - Gone", "Anna - Ice Breaker"], 1)
+]
+
+
+@pytest.fixture(autouse=True)
+def _card_data(monkeypatch):
+    monkeypatch.setattr("lorcana_mcp.api.fetch_lorcana_json", lambda: _CARDS)
+    monkeypatch.setattr("lorcana_mcp.collection.fetch_lorcana_json", lambda: _CARDS)
+    book = flat_price_book([c["fullName"] for c in _CARDS], 2.0)
+    monkeypatch.setattr("lorcana_mcp.collection.load_price_book", lambda cards: book)
+
+
+def _row(name, qty, pid="1", finish="Normal", price="1.00", condition="Near Mint",
+         set_name="Winterspell", number="1/204", card_type="Character"):
+    return {"Product ID": pid, "Set Name": set_name, "Product Name": name, "Number": number,
+            "Rarity": "Common", "Condition": condition, "Printing": finish,
+            "TCG Market Price": price, "Add to Quantity": str(qty), "Ink Cost": "1",
+            "Card Type": card_type}
+
+
+def _export(tmp_path, name, rows, columns=_COLUMNS):
+    path = tmp_path / name
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    return str(path)
+
+
+def _compare(tmp_path, old, new, **kwargs):
+    return cd.compare_collections(_export(tmp_path, "old.csv", old),
+                                  _export(tmp_path, "new.csv", new), **kwargs)
+
+
+def _by_name(result):
+    return {c.name: c for c in result["changes"]}
+
+
+def test_every_kind_of_change_and_the_totals(tmp_path):
+    old = [_row("Elsa - Snow Queen", 1, "1"), _row("Elsa - Queen Regent", 3, "2"),
+           _row("Olaf - Friendly Snowman", 2, "3"), _row("Anna - Ice Breaker", 4, "4")]
+    new = [_row("Elsa - Snow Queen", 2, "1"), _row("Elsa - Queen Regent", 1, "2"),
+           _row("Héctor Rivera - Gone", 2, "5"), _row("Anna - Ice Breaker", 4, "4")]
+    result = _compare(tmp_path, old, new)
+    changes = _by_name(result)
+    assert {n: (c.kind, c.old, c.new) for n, c in changes.items()} == {
+        "Elsa - Snow Queen": ("more", 1, 2),
+        "Elsa - Queen Regent": ("fewer", 3, 1),
+        "Olaf - Friendly Snowman": ("gone", 2, 0),
+        "Héctor Rivera - Gone": ("added", 0, 2),
+    }
+    assert (result["old_copies"], result["new_copies_total"]) == (10, 9)
+    text = cd.format_comparison(result)
+    assert "**Copies:** 10 → 9 (-1)" in text
+    assert "## More copies — 1 card, +1 copy" in text
+    assert "- Olaf - Friendly Snowman: had 2 (−2 Winterspell #1, Normal)" in text
+
+
+def test_a_foil_swap_is_a_swap_not_a_new_card(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 2)],
+                      [_row("Elsa - Snow Queen", 1),
+                       _row("Elsa - Snow Queen", 1, finish="Cold Foil", price="5.00")])
+    (change,) = result["changes"]
+    assert change.kind == "swapped"
+    assert sorted((h.finish, d) for h, d in change.deltas) == [("Cold Foil", 1), ("Normal", -1)]
+    assert [(g.holding.finish, g.qty, g.price) for g in result["gains"]] == [("Cold Foil", 1, 5.0)]
+    assert "- Elsa - Snow Queen: still 2 (" in cd.format_comparison(result)
+
+
+def test_a_change_of_condition_shows_both_printings(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)],
+                      [_row("Elsa - Snow Queen", 1, condition="Lightly Played")])
+    assert "+1 Winterspell #1, Normal, Lightly Played" in cd.format_comparison(result)
+
+
+def test_rows_of_one_printing_add_up_and_order_or_spelling_do_not_matter(tmp_path):
+    result = _compare(tmp_path,
+                      [_row("Héctor Rivera - Gone", 3), _row("Elsa - Snow Queen", 1, "2")],
+                      [_row("Elsa - Snow Queen", 1, "2"), _row("Hector Rivera - Gone", 1),
+                       _row("Hector Rivera - Gone (Store Championship)", 2),
+                       _row("Olaf - Friendly Snowman", 0, "3")])
+    assert result["changes"] == []
+    assert "No card or printing changed." in cd.format_comparison(result)
+
+
+def test_new_copies_are_listed_by_the_value_of_their_exact_printing(tmp_path):
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "9")],
+                      [_row("Anna - Ice Breaker", 1, "9"), _row("Elsa - Snow Queen", 2, "1"),
+                       _row("Elsa - Queen Regent", 1, "2", price="30.00", finish="Holofoil")])
+    text = cd.format_comparison(result)
+    assert [g.name for g in result["gains"]] == ["Elsa - Queen Regent", "Elsa - Snow Queen"]
+    assert "- 1 × Elsa - Queen Regent: $30.00 each — Winterspell #1, Holofoil" in text
+    assert "All new copies together: $32.00." in text
+
+
+def test_a_printing_without_a_saved_price_gets_todays_price(tmp_path, monkeypatch):
+    table = price_table({7: product("Elsa - Snow Queen", {"Normal": 1.0, "Cold Foil": 9.0})})
+    monkeypatch.setattr(cd, "fetch_price_table", lambda: table)
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "9")],
+                      [_row("Elsa - Snow Queen", 1, "7", finish="Cold Foil", price="")])
+    assert "$9.00 each (today's price)" in cd.format_comparison(result)
+
+
+def test_no_price_anywhere_is_said(tmp_path, monkeypatch):
+    def fail():
+        raise OSError("offline")
+    monkeypatch.setattr(cd, "fetch_price_table", fail)
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "9")],
+                      [_row("Elsa - Snow Queen", 1, price="")])
+    text = cd.format_comparison(result)
+    assert "not counting 1 without a price" in text
+    assert "Could not fetch TCGplayer prices" in text
+
+
+def test_deck_shows_filled_lost_and_still_missing(tmp_path):
+    deck = tmp_path / "frozen.md"
+    deck.write_text("## Import\n```\n4x Elsa - Snow Queen\n2x Olaf - Friendly Snowman\n"
+                    "1x Anna - Ice Breaker\n```\n")
+    result = _compare(tmp_path,
+                      [_row("Elsa - Snow Queen", 1, "1"), _row("Anna - Ice Breaker", 1, "4")],
+                      [_row("Elsa - Snow Queen", 3, "1"), _row("Olaf - Friendly Snowman", 2, "3")],
+                      deck_paths=[str(deck)])
+    (progress,) = result["decks"]
+    assert (progress["needed"], progress["had"], progress["have"]) == (7, 2, 5)
+    assert progress["filled"] == [("Elsa - Snow Queen", 2), ("Olaf - Friendly Snowman", 2)]
+    assert progress["lost"] == [("Anna - Ice Breaker", 1)]
+    text = cd.format_comparison(result)
+    assert "Elsa - Snow Queen (3 of 4 owned) — $2.00: 1 × $2.00, Winterspell #1, Normal" in text
+    assert "- Cost to finish: $4.00" in text
+
+
+def test_a_missing_deck_file_does_not_stop_the_rest(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)], [_row("Elsa - Snow Queen", 2)],
+                      deck_paths=[str(tmp_path / "nope.md")])
+    text = cd.format_comparison(result)
+    assert "Could not read the deck file" in text
+    assert "## More copies" in text
+
+
+@pytest.mark.parametrize("as_file", [False, True])
+def test_watchlist_from_text_or_file(tmp_path, as_file):
+    wanted = "Elsa\nAnna - Ice Breaker\nOlaf - Friendly Snowman\nElsa - Snow Qeen"
+    if as_file:
+        (tmp_path / "wanted.txt").write_text(wanted)
+        wanted = str(tmp_path / "wanted.txt")
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "4")],
+                      [_row("Anna - Ice Breaker", 1, "4"), _row("Elsa - Snow Queen", 2, "1"),
+                       _row("Elsa - Queen Regent", 1, "2")], watchlist=wanted)
+    text = cd.format_comparison(result)
+    assert "- Elsa - Snow Queen: found, 2 new (now 2)" in text
+    assert "- Elsa - Queen Regent: found, 1 new (now 1)" in text
+    assert "- Anna - Ice Breaker: no new copies (you have 1)" in text
+    assert "- Olaf - Friendly Snowman: not found, you don't own it" in text
+    assert "- Elsa - Snow Qeen: no card by that name" in text
+
+
+def test_warns_when_the_files_look_like_different_collections(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 4)],
+                      [_row("Olaf - Friendly Snowman", 4, "3")])
+    assert "Are these two exports of the same collection" in cd.format_comparison(result)
+
+
+def test_warns_when_a_file_is_not_enriched_and_keeps_quest_rows_in_both(tmp_path):
+    quest = _row("Elsa - Snow Queen", 1, set_name="Illumineer's Quest: Deep Trouble",
+                 card_type="Character")
+    raw = _export(tmp_path, "raw.csv", [quest], columns=_COLUMNS[:-2])
+    result = cd.compare_collections(raw, _export(tmp_path, "new.csv", [quest]))
+    assert result["changes"] == []
+    assert "raw.csv isn't enriched" in cd.format_comparison(result)
+
+
+def test_quest_only_cards_are_not_counted(tmp_path):
+    quest_only = _row("Olaf - Friendly Snowman", 1, "8", card_type="",
+                      set_name="Illumineer's Quest: Deep Trouble")
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)],
+                      [_row("Elsa - Snow Queen", 1), quest_only])
+    assert result["changes"] == []
+
+
+def _call(**arguments):
+    reply = asyncio.run(mcp.call_tool("compare_collections", arguments))
+    reply = reply[0] if isinstance(reply, tuple) else reply
+    return reply[0].text
+
+
+def test_tool_gives_a_message_for_bad_input_and_writes_nothing(tmp_path):
+    good = _export(tmp_path, "good.csv", [_row("Elsa - Snow Queen", 1)])
+    other = _export(tmp_path, "other.csv", [], columns=["Set Number", "Card Number"])
+    empty = _export(tmp_path, "empty.csv", [])
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    assert _call(old_csv=str(tmp_path / "no.csv"), new_csv=good).startswith("Error: File not found")
+    assert "isn't a TCGPlayer collection export" in _call(old_csv=good, new_csv=other)
+    assert "No owned cards" in _call(old_csv=good, new_csv=empty)
+    assert "Watchlist file not found" in _call(old_csv=good, new_csv=good,
+                                               watchlist=str(tmp_path / "w.txt"))
+    assert "No card or printing changed." in _call(old_csv=good, new_csv=good)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
