@@ -111,16 +111,16 @@ class TestSpareCopies:
         # The kept deck needs 4, the user has 1: three of the lender's are in it.
         pool = mr.spare_copies({"a": 1}, [_deck_file({"a": 4})], {"a": 4}, [])
         assert pool.borrowable == {"a": 1}
-        assert pool.on_loan_to_me == 3
+        assert pool.borrowed == {"a": 3}
 
     def test_copies_lent_to_the_lender_are_not_free(self):
         pool = mr.spare_copies({"a": 4}, [], {"a": 1}, [_deck_file({"a": 3})])
         assert pool.free == {"a": 2}
-        assert pool.on_loan_to_lender == 2
+        assert pool.lent == {"a": 2}
 
     def test_without_a_lender_nothing_is_borrowable(self):
         pool = mr.spare_copies({"a": 1}, [_deck_file({"a": 4})])
-        assert (pool.free, pool.borrowable, pool.on_loan_to_me) == ({}, {}, 0)
+        assert (pool.free, pool.borrowable, pool.borrowed) == ({}, {}, {})
 
 
 # ── Comparing and ordering ─────────────────────────────────────────────────────
@@ -130,10 +130,10 @@ def _meta(cards, place="Top 8", date="2026-11-01", inks="Amber/Steel", unidentif
 
 
 def test_every_copy_lands_in_exactly_one_bucket():
-    pool = mr.Pool(owned={"a": 3}, free={"a": 1}, borrowable={"a": 1})
-    need = mr.compare_list(_meta({"A": 6}), pool).needs[0]
-    assert (need.free, need.borrow, need.in_use, need.missing) == (1, 1, 2, 2)
-    assert need.to_get == 4
+    pool = mr.Pool(owned={"a": 4}, free={"a": 1}, borrowable={"a": 1}, lent={"a": 1})
+    need = mr.compare_list(_meta({"A": 7}), pool).needs[0]
+    assert (need.free, need.borrow, need.in_use, need.lent, need.missing) == (1, 1, 2, 1, 2)
+    assert (need.tied_up, need.to_get) == (3, 5)
 
 
 @pytest.mark.parametrize("place, rank", [
@@ -222,9 +222,20 @@ class TestTool:
             lender_csv=theirs, lender_deck_paths=[world.deck({_STEEL[2]: 1}, "lent.md")])
         assert "**5/60** | 2 | 3 | 2 | 53 | $55.00" in result
         assert f"- 1x {_STEEL[2]}\n- 2x {_STEEL[3]}" in result
-        assert "you own 2, in use" in result and "would save $2.00" in result
+        assert "2 you own are in your other decks" in result
+        assert "Using the 2 copies in your other decks would save $2.00" in result
+        assert "set aside" not in result.lower()
         assert "kept.md" in result and "lent.md" in result
         assert "Check this first" not in result
+
+    def test_copies_lent_to_the_lender_are_not_called_the_users_decks(self, world):
+        mine = world.collection({_STEEL[0]: 2})
+        theirs = world.collection({_STEEL[1]: 2}, "theirs.csv")
+        result = mr.rank_meta_decks(mine, lender_csv=theirs, lender_deck_paths=[world.deck({_STEEL[0]: 2})])
+        assert "your other decks" not in result
+        assert "2 you own are set aside for the lender's decks" in result
+        assert "Using the 2 copies set aside for the lender's decks would save $2.00" in result
+        assert "0 of the lender's for your decks, 2 of yours for the lender's" in result
 
     def test_warns_when_both_sides_list_the_same_deck(self, world):
         deck = {n: 2 for n in _STEEL}

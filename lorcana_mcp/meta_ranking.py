@@ -143,12 +143,12 @@ class DeckFile:
 
 @dataclass(frozen=True)
 class Pool:
-    """Copies by card_key: owned, free to use, and spare in the lender's collection."""
+    """Copies by card_key."""
     owned: dict[str, int]
-    free: dict[str, int]
-    borrowable: dict[str, int] = field(default_factory=dict)
-    on_loan_to_me: int = 0      # lender copies the user's decks already need
-    on_loan_to_lender: int = 0  # user copies the lender's decks already need
+    free: dict[str, int]                                      # owned, and no listed deck needs them
+    borrowable: dict[str, int] = field(default_factory=dict)  # the lender's, and no listed deck needs them
+    lent: dict[str, int] = field(default_factory=dict)        # owned, and set aside for the lender's decks
+    borrowed: dict[str, int] = field(default_factory=dict)    # the lender's, and set aside for the user's decks
 
 
 def load_deck_files(paths: list[str]) -> list[DeckFile]:
@@ -191,25 +191,31 @@ def spare_copies(owned: dict[str, int], keep: list[DeckFile] = (),
     my_spare, their_spare = mine - keep_need, theirs - lender_need
     to_me = (keep_need - mine) & their_spare
     to_them = (lender_need - theirs) & my_spare
-    return Pool(owned, my_spare - to_them, their_spare - to_me, to_me.total(), to_them.total())
+    return Pool(owned, my_spare - to_them, their_spare - to_me, to_them, to_me)
 
 
 # ── Ranking ────────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class CardNeed:
-    """Where the copies of one card come from. The four counts add up to `needed`."""
+    """Where the copies of one card come from. The five counts add up to `needed`."""
     name: str
     needed: int
     free: int       # owned and not in a listed deck
     borrow: int     # spare in the lender's collection
-    in_use: int     # owned, but a listed deck uses it
+    in_use: int     # owned, but in one of the user's listed decks
+    lent: int       # owned, but set aside for the lender's listed decks
     missing: int    # not available from either collection
+
+    @property
+    def tied_up(self) -> int:
+        """Owned copies that a listed deck needs."""
+        return self.in_use + self.lent
 
     @property
     def to_get(self) -> int:
         """Copies to buy if every listed deck stays together."""
-        return self.in_use + self.missing
+        return self.tied_up + self.missing
 
 
 @dataclass
@@ -248,14 +254,17 @@ class RankedList:
 
 
 def compare_list(meta: MetaList, pool: Pool) -> RankedList:
-    """Split every card of one list into free, borrowable, in use and missing."""
+    """Split every card of one list into the CardNeed counts."""
     needs = []
     for name, needed in meta.cards.items():
         key = card_key(name)
         free = min(needed, pool.free.get(key, 0))
         borrow = min(needed - free, pool.borrowable.get(key, 0))
-        in_use = min(needed - free - borrow, pool.owned.get(key, 0) - pool.free.get(key, 0))
-        needs.append(CardNeed(name, needed, free, borrow, in_use, needed - free - borrow - in_use))
+        rest = needed - free - borrow
+        lent = pool.lent.get(key, 0)
+        in_use = min(rest, pool.owned.get(key, 0) - pool.free.get(key, 0) - lent)
+        lent = min(rest - in_use, lent)
+        needs.append(CardNeed(name, needed, free, borrow, in_use, lent, rest - in_use - lent))
     return RankedList(meta, needs)
 
 
@@ -320,7 +329,7 @@ def _table(groups: list[RankedList]) -> list[str]:
         missing = r.count("missing") + sum(qty for qty, _ in m.unidentified)
         lines.append(
             f"| {i} | {m.title} | {m.place}, {m.event} ({m.date}) | **{r.usable}/{m.total}** "
-            f"| {r.count('free')} | {r.count('borrow')} | {r.count('in_use')} | {missing} "
+            f"| {r.count('free')} | {r.count('borrow')} | {r.count('tied_up')} | {missing} "
             f"| {_cost_text(r)} | {_legal_text(m)} | {r.similar} |")
     return lines
 
@@ -329,8 +338,9 @@ def _buy_line(r: RankedList, need: CardNeed) -> str:
     price = r.prices[need.name]
     unit = price["unit_price"]
     entry = {**price, "missing": need.to_get, "line_cost": None if unit is None else unit * need.to_get}
-    in_use = f"; you own {need.in_use}, in use" if need.in_use else ""
-    return f"- {need.to_get}x {need.name} ({price_text(entry)}{in_use})"
+    in_use = f"; {need.in_use} you own are in your other decks" if need.in_use else ""
+    lent = f"; {need.lent} you own are set aside for the lender's decks" if need.lent else ""
+    return f"- {need.to_get}x {need.name} ({price_text(entry)}{in_use}{lent})"
 
 
 def _top_details(r: RankedList) -> list[str]:
@@ -339,9 +349,9 @@ def _top_details(r: RankedList) -> list[str]:
     if to_get:
         lines += ["", f"**To buy ({sum(n.to_get for n in to_get)} cards, {_cost_text(r)})**",
                   *(_buy_line(r, n) for n in to_get)]
-        if r.count("in_use"):
-            lines.append(f"\nTaking the {r.count('in_use')} in-use copies out of your other decks "
-                         f"would save ${r.cost_of('in_use'):.2f}.")
+        lines += [f"\nUsing the {r.count(bucket)} copies {where} would save ${r.cost_of(bucket):.2f}."
+                  for bucket, where in (("in_use", "in your other decks"),
+                                        ("lent", "set aside for the lender's decks")) if r.count(bucket)]
     elif not r.meta.unidentified:
         lines += ["", "Nothing to buy."]
     borrow = [n for n in r.needs if n.borrow]
@@ -379,7 +389,7 @@ def format_ranking(groups: list[RankedList], scope: str, priced: dict, notes: li
         *(line for w in warnings for line in (w, "")),
         *_table(groups), "",
         "_Can use = own, free + borrow. Cost to finish covers the \"own, in use\" and \"missing\" copies, "
-        "so your other decks stay together._",
+        "so the listed decks stay together._",
         *_top_details(groups[0]), "",
         *_list_notes(groups), *(f"- {n}" for n in notes), "",
         *missing_price_notes(priced),
@@ -417,9 +427,10 @@ def _pool_notes(keep: list[DeckFile], lender: list[DeckFile], pool: Pool) -> lis
         notes.append(f"Your decks left whole: {_names(keep)}.")
     if lender:
         notes.append(f"Lender decks left whole: {_names(lender)}.")
-    if pool.on_loan_to_me or pool.on_loan_to_lender:
-        notes.append(f"Taken as already on loan, because those decks need more copies than their owner has: "
-                     f"{pool.on_loan_to_me} to you, {pool.on_loan_to_lender} to the lender.")
+    if pool.borrowed or pool.lent:
+        notes.append("Set aside to complete those decks, because they need more copies than their owner has: "
+                     f"{sum(pool.borrowed.values())} of the lender's for your decks, "
+                     f"{sum(pool.lent.values())} of yours for the lender's.")
     notes += [f"Unknown cards in {_names([d])}, so not set aside: {_card_lines(d.unidentified)}."
               for d in [*keep, *lender] if d.unidentified]
     return notes
