@@ -19,9 +19,9 @@ rank_meta_decks(
 
 Part of the reply, for a made-up collection (prices from 2026-12-23):
 
-| # | Deck | Finish | Can use | Own, free | Borrow | Own, in use | Missing | Cost to finish | Core-legal | Similar lists |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | Amber/Steel Lilo & Stitch Aggro — Michael Wockenfuss | Top 16, Disney Lorcana Challenge Tampa 2026 (2026-12-20) | **44/60** | 41 | 3 | 2 | 14 | $33.50 | yes | 0 |
+| # | Deck | Finish | Can use | Own, in use | Missing | Cost to finish | Core-legal | Similar lists |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Amber/Steel Lilo & Stitch Aggro — Michael Wockenfuss | Top 16, Disney Lorcana Challenge Tampa 2026 (2026-12-20) | **44/60** (41 yours + 3 borrowed) | 2 | 14 | $33.50 | yes | 0 |
 
 **To buy (16 cards, $33.50)**
 - 2x Dale - Ready for His Shot ($12.52: 2 × $6.26, Wilds Unknown #22, Normal)
@@ -47,14 +47,13 @@ Part of the reply, for a made-up collection (prices from 2026-12-23):
 
 ## How cards are counted
 
-Every copy in a list is in exactly one column:
+Every copy in a list is counted once:
 
-- **Own, free**: yours, and no listed deck needs it.
-- **Borrow**: the lender's, and no listed deck needs it.
+- **Can use**: copies no listed deck needs, yours first, then the lender's.
 - **Own, in use**: yours, but a listed deck needs it.
 - **Missing**: everything else.
 
-"Can use" is own, free + borrow. The cost covers "own, in use" and "missing", so the listed decks stay together. For the closest deck, the reply says how much you'd save by using the copies in your own decks, and by using the ones set aside for the lender's.
+The cost covers "own, in use" and "missing", so the listed decks stay together. For the closest deck, the reply says how much you'd save by using the copies in your own decks, and by using the ones set aside for the lender's.
 
 If a listed deck needs more copies than its owner has, the other person's spare copies are set aside for it, and they aren't offered again. The reply says how many.
 

@@ -221,7 +221,7 @@ class TestTool:
         mine = world.collection({n: 2 for n in _STEEL[:25]})
         result = mr.rank_meta_decks(mine)
         row = next(l for l in result.splitlines() if l.startswith("| 1 |"))
-        assert "Ann" in row and "**50/60** | 50 | 0 | 0 | 10 | $10.00 | yes | 0 |" in row
+        assert "Ann" in row and "**50/60** | 0 | 10 | $10.00 | yes | 0 |" in row
         assert "not how good it is" in result
         assert "since Newest Set came out" in result and "Skipped 1 incomplete list(s): Cut (Top 16, New Cup, 40 cards)." in result
         assert f"- 2x {_STEEL[25]} ($2.00: 2 × $1.00, Winterspell #26, Normal)" in result
@@ -233,7 +233,7 @@ class TestTool:
         result = mr.rank_meta_decks(
             mine, keep_deck_paths=[world.deck({_STEEL[0]: 2}, "kept.md")],
             lender_csv=theirs, lender_deck_paths=[world.deck({_STEEL[2]: 1}, "lent.md")])
-        assert "**5/60** | 2 | 3 | 2 | 53 | $55.00" in result
+        assert "**5/60** (2 yours + 3 borrowed) | 2 | 53 | $55.00" in result
         assert f"- 1x {_STEEL[2]}\n- 2x {_STEEL[3]}" in result
         assert "2 you own are in your other decks" in result
         assert "Using the 2 copies in your other decks would save $2.00" in result
@@ -285,7 +285,7 @@ class TestTool:
     def test_unidentified_cards_are_reported_and_never_priced(self, world):
         world.events["new-cup"]["decklists"] = [_entry("1st — Ann", [*_lines(_STEEL[:28]), "4x Dumbo"])]
         result = mr.rank_meta_decks(world.collection({n: 2 for n in _STEEL}))
-        assert "**56/60** | 56 | 0 | 0 | 4 | $0.00 + 4 unpriced | not confirmed" in result
+        assert "**56/60** | 0 | 4 | $0.00 + 4 unpriced | not confirmed" in result
         assert "#1 has unidentified cards, counted as missing and not priced: 4x Dumbo." in result
         assert "Nothing to buy" not in result
 

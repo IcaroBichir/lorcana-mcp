@@ -334,16 +334,23 @@ def _legal_text(meta: MetaList) -> str:
     return "yes" if meta.core_legal else "not confirmed"
 
 
+def _usable_text(r: RankedList) -> str:
+    text = f"**{r.usable}/{r.meta.total}**"
+    if r.count("borrow"):
+        text += f" ({r.count('free')} yours + {r.count('borrow')} borrowed)"
+    return text
+
+
 def _table(groups: list[RankedList]) -> list[str]:
-    lines = ["| # | Deck | Finish | Can use | Own, free | Borrow | Own, in use | Missing "
+    lines = ["| # | Deck | Finish | Can use | Own, in use | Missing "
              "| Cost to finish | Core-legal | Similar lists |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|"]
     for i, r in enumerate(groups, 1):
         m = r.meta
         missing = r.count("missing") + sum(qty for qty, _ in m.unidentified)
         lines.append(
-            f"| {i} | {m.title} | {m.place}, {m.event} ({m.date}) | **{r.usable}/{m.total}** "
-            f"| {r.count('free')} | {r.count('borrow')} | {r.count('tied_up')} | {missing} "
+            f"| {i} | {m.title} | {m.place}, {m.event} ({m.date}) | {_usable_text(r)} "
+            f"| {r.count('tied_up')} | {missing} "
             f"| {_cost_text(r)} | {_legal_text(m)} | {r.similar} |")
     return lines
 
@@ -402,7 +409,7 @@ def format_ranking(groups: list[RankedList], scope: str, priced: dict, notes: li
         "**This ranks how buildable each deck is with your cards, not how good it is.** " + scope, "",
         *(line for w in warnings for line in (w, "")),
         *_table(groups), "",
-        "_Can use = own, free + borrow. Cost to finish covers the \"own, in use\" and \"missing\" copies, "
+        "_Can use leaves out cards that a listed deck needs. Cost to finish covers the \"own, in use\" and \"missing\" copies, "
         "so the listed decks stay together._",
         *_top_details(groups[0]), "",
         *_list_notes(groups), *(f"- {n}" for n in notes), "",
