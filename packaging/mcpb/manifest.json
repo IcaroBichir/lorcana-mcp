@@ -38,7 +38,7 @@
     { "name": "build_sealed_deck", "description": "Build the best 40-card Sealed / prerelease deck from an opened card pool — card names or collector numbers (so a photo works), no ink or copy limit, splashing only when needed, with a sideboard list." },
     { "name": "analyze_game_log", "description": "Review a duels.ink game from its pasted game log: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips; pass your deck list for deck-specific ones." },
     { "name": "get_meta", "description": "Return a hand-maintained Core Constructed metagame snapshot — each two-ink pair's tier, rough share, and style, plus recent tournament results; with event= returns that tournament's full standings and decklists." },
-    { "name": "draw_odds", "description": "Exact odds of drawing a card, or any of several, by a given turn: opening hand, mulligan and first or second player, with a table for 1 to 4 copies." }
+    { "name": "draw_odds", "description": "Exact odds of drawing a card, or any of several, by a given turn: opening hand, mulligan and first or second player, with a table for 1 to 4 copies; max_cost counts only cheap cards (turn-2 play, Shift base)." }
   ],
   "compatibility": {
     "claude_desktop": ">=0.10.0",

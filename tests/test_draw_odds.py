@@ -102,18 +102,18 @@ def test_drawing_past_the_end_of_the_deck_finds_everything():
 
 # ── Decks and the reply ─────────────────────────────────────────────────────────
 
-def _card(name, version, number):
+def _card(name, version, number, cost=2, kind="Character"):
     return {
         "name": name, "version": version, "fullName": f"{name} - {version}" if version else name,
-        "number": number, "setCode": "1", "cost": 2, "color": "Amber", "type": "Character",
+        "number": number, "setCode": "1", "cost": cost, "color": "Amber", "type": kind,
         "inkwell": True,
     }
 
 
 _CARDS = [
-    _card("Stitch", "Rock Star", 1), _card("Stitch", "Protector of Frogs", 2),
+    _card("Stitch", "Rock Star", 1, cost=6), _card("Stitch", "Protector of Frogs", 2),
     _card("Lilo", "Snow Artist", 3), _card("Lilo & Stitch", "Fun-Loving Friends", 4),
-    _card("Elsa", "Spirit of Winter", 5), _card("Malicious, Mean, and Scary", None, 6),
+    _card("Elsa", "Spirit of Winter", 5), _card("Malicious, Mean, and Scary", None, 6, cost=1, kind="Action"),
 ]
 
 _DECK = """4x Stitch - Rock Star
@@ -135,7 +135,8 @@ def test_a_character_name_counts_every_version_but_not_the_shift_card():
     found = deck_copies(_DECK, ["stitch", "Lilo - Snow Artist"])
     assert found["deck_size"] == 60
     assert found["matched"] == [
-        ("Stitch - Rock Star", 4), ("Stitch - Protector of Frogs", 3), ("Lilo - Snow Artist", 2),
+        ("Stitch - Rock Star", 4, 6), ("Stitch - Protector of Frogs", 3, 2),
+        ("Lilo - Snow Artist", 2, 2),
     ]
     assert found["unrecognized"] == ["43x Not A Real Card"]
 
@@ -156,6 +157,42 @@ def test_a_real_card_that_is_not_in_the_deck():
     assert report["absent"] == ["Elsa"]
 
 
+def test_max_cost_counts_only_the_cheap_versions():
+    report = draw_odds_report(["Stitch", "Lilo"], _DECK, max_cost=2)
+    assert report["matched"] == [("Stitch - Protector of Frogs", 3, 2), ("Lilo - Snow Artist", 2, 2)]
+    assert report["too_expensive"] == [("Stitch - Rock Star", 4, 6)]
+    assert report["copies"] == 5 and report["absent"] == []
+
+
+def test_max_cost_alone_counts_every_character_up_to_it():
+    # The cost-1 Action is left out.
+    report = draw_odds_report(deck_text=_DECK, max_cost=2)
+    assert [name for name, _, _ in report["matched"]] == [
+        "Stitch - Protector of Frogs", "Lilo - Snow Artist",
+        "Lilo & Stitch - Fun-Loving Friends",
+    ]
+    assert report["copies"] == 9 and report["too_expensive"] == []
+
+
+def test_nothing_cheap_enough():
+    report = draw_odds_report(["Stitch"], _DECK, max_cost=1)
+    assert report["copies"] == 0 and report["answer"] == 0
+
+
+def test_reply_uses_a_short_label_for_many_cards():
+    reply = _call(deck_list=_DECK, max_cost=2, by_turn=2)
+    assert "at least 1 of any character costing 2 or less (3 cards) by your turn 2." in reply
+    assert reply.count("Lilo - Snow Artist") == 1
+
+    names = ["Stitch", "Lilo", "Elsa", "Malicious, Mean, and Scary"]
+    reply = _call(cards=names, deck_list=_DECK)
+    assert "of any of the named cards (4 cards) in your opening hand." in reply
+
+    reply = _call(cards=["Stitch"], deck_list=_DECK, max_cost=2)
+    assert "of Stitch costing 2 or less in your opening hand." in reply
+    assert "Left out, costing more than 2:" in reply and "- 4x Stitch - Rock Star (cost 6)" in reply
+
+
 def test_an_unknown_card_is_reported():
     with pytest.raises(ValueError, match='Unknown card "Stich - Rock Star".*Stitch - Rock Star'):
         draw_odds_report(["Stich - Rock Star"], _DECK)
@@ -163,6 +200,10 @@ def test_an_unknown_card_is_reported():
 
 @pytest.mark.parametrize("kwargs, message", [
     ({"cards": []}, "at least one card"),
+    ({"cards": ["x"], "copies": 4, "max_cost": 2}, "needs a deck"),
+    ({"max_cost": 2}, "needs a deck"),
+    ({"deck_text": _DECK}, "at least one card"),
+    ({"cards": ["Lilo"], "deck_text": _DECK, "max_cost": -2}, "max_cost"),
     ({"cards": ["x"]}, "give `copies`"),
     ({"cards": ["x"], "copies": 61}, "give `copies`"),
     ({"cards": ["x"], "copies": 4, "deck_size": 6}, "7 to 500"),
@@ -189,9 +230,9 @@ def test_tool_reply_from_a_deck_file(tmp_path):
     path.write_text(f"## Import\n\n```\n{_DECK}```\n", encoding="utf-8")
     before = path.read_bytes()
     reply = _call(cards=["Stitch"], deck_path=str(path), by_turn=2, mulligan=5)
-    assert "Going first, putting back up to 5" in reply
+    assert "Going first, assuming you put back every other card, up to 5:" in reply
     assert "Copies counted: 7 in 60 cards." in reply
-    assert "- 4x Stitch - Rock Star" in reply
+    assert "- 4x Stitch - Rock Star (cost 6)" in reply
     assert "| Opening hand | 0 |" in reply and "| 8 | 7 |" in reply
     assert "7 (yours)" in reply
     assert path.read_bytes() == before

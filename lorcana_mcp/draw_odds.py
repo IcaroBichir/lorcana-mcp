@@ -97,34 +97,50 @@ def _unknown_name(name: str) -> str | None:
     return f'Unknown card "{name}".' + (f" Did you mean: {hint}?" if hint else "")
 
 
-def deck_copies(deck_text: str, names: list[str]) -> dict:
-    """Count the wanted cards in a deck list.
-
-    Each name is a card's full name, or a character name that stands for every
-    version of that character in the deck. Returns {deck_size, matched:
-    [(card name, qty)], absent: [names with no copy], unrecognized: [deck
-    lines]}. Raises ValueError with a message for the user.
-    """
-    deck = analyze_deck(deck_text)
-    deck_size = deck["total_cards"] + deck["unresolved_cards"]
-    if not deck_size:
-        raise ValueError("No cards found in the deck list.")
-    entries = [(e["name"], e["qty"], _character_key(e["name"])) for e in deck["entries"]]
-    matched: dict[str, int] = {}
+def _named_cards(entries: list[dict], names: list[str]) -> tuple[list[dict], list[str]]:
+    """(deck cards the names refer to, names with no copy in the deck)."""
+    matched: dict[str, dict] = {}
     absent = []
     for name in names:
         key = card_key(name)
-        hits = ([(n, q) for n, q, _ in entries if card_key(n) == key]
-                or [(n, q) for n, q, character in entries if character == key])
+        hits = ([e for e in entries if card_key(e["name"]) == key]
+                or [e for e in entries if _character_key(e["name"]) == key])
         if not hits:
             error = _unknown_name(name)
             if error:
                 raise ValueError(error)
             absent.append(name)
-        matched.update(hits)
+        matched.update({e["name"]: e for e in hits})
+    return list(matched.values()), absent
+
+
+def deck_copies(deck_text: str, names: list[str], max_cost: int = -1) -> dict:
+    """Count the wanted cards in a deck list.
+
+    Each name is a card's full name, or a character name that stands for every
+    version of that character in the deck. `max_cost` (-1 for none) leaves out
+    cards that cost more; with no names it means every character up to it.
+    Returns {deck_size, matched: [(card name, qty, cost)], too_expensive: the
+    same for named cards left out, absent: [names with no copy], unrecognized:
+    [deck lines]}. Raises ValueError with a message for the user.
+    """
+    deck = analyze_deck(deck_text)
+    deck_size = deck["total_cards"] + deck["unresolved_cards"]
+    if not deck_size:
+        raise ValueError("No cards found in the deck list.")
+    if names:
+        wanted, absent = _named_cards(deck["entries"], names)
+    else:
+        wanted, absent = [e for e in deck["entries"] if e["type"] == "Character"], []
+    matched, too_expensive = [], []
+    for e in wanted:
+        fits = max_cost < 0 or (isinstance(e["cost"], int) and e["cost"] <= max_cost)
+        (matched if fits else too_expensive).append((e["name"], e["qty"], e["cost"]))
     return {
         "deck_size": deck_size,
-        "matched": list(matched.items()),
+        "matched": matched,
+        # With no names, the characters above the limit aren't worth listing.
+        "too_expensive": too_expensive if names else [],
         "absent": absent,
         "unrecognized": [f"{u['qty']}x {u['name']}" for u in deck["unresolved"]],
     }
@@ -140,9 +156,12 @@ def _split_names(cards: list[str] | str) -> list[str]:
     return [name.strip() for name in cards if name.strip()]
 
 
-def _check_arguments(names: list[str], min_copies: int, by_turn: int, mulligan: int) -> None:
-    if not names:
-        raise ValueError("Give at least one card name in `cards`.")
+def _check_arguments(names: list[str], min_copies: int, by_turn: int, mulligan: int,
+                     max_cost: int) -> None:
+    if max_cost < -1:
+        raise ValueError("`max_cost` must be 0 or more, or -1 for no limit.")
+    if not names and max_cost < 0:
+        raise ValueError("Give at least one card name in `cards`, or `max_cost` with a deck.")
     if min_copies < 1:
         raise ValueError("`min_copies` must be 1 or more.")
     if by_turn < 0:
@@ -151,34 +170,38 @@ def _check_arguments(names: list[str], min_copies: int, by_turn: int, mulligan: 
         raise ValueError(f"`mulligan` is how many cards you're willing to put back: 0 to {OPENING_HAND}.")
 
 
-def _count_wanted(names: list[str], deck_text: str, deck_size: int, copies: int) -> dict:
+def _count_wanted(names: list[str], deck_text: str, deck_size: int, copies: int,
+                  max_cost: int) -> dict:
     """The deck size and number of wanted cards, from the deck list if there
     is one, else from `deck_size` and `copies`."""
     if deck_text.strip():
         if copies or deck_size != 60:
             raise ValueError("With a deck, the copies and deck size are counted from it: "
                              "leave out `copies` and `deck_size`.")
-        found = deck_copies(deck_text, names)
-        found["copies"] = sum(q for _, q in found["matched"])
+        found = deck_copies(deck_text, names, max_cost)
+        found["copies"] = sum(q for _, q, _ in found["matched"])
     else:
+        if max_cost >= 0:
+            raise ValueError("`max_cost` needs a deck (`deck_list` or `deck_path`) "
+                             "to know what each card costs.")
         if not 1 <= copies <= deck_size:
             raise ValueError("Without a deck, give `copies` (1 up to the deck size).")
         found = {"deck_size": deck_size, "copies": copies,
-                 "matched": [], "absent": [], "unrecognized": []}
+                 "matched": [], "too_expensive": [], "absent": [], "unrecognized": []}
     if not OPENING_HAND <= found["deck_size"] <= _MAX_DECK_SIZE:
         raise ValueError(f"The deck has {found['deck_size']} cards. It must have "
                          f"{OPENING_HAND} to {_MAX_DECK_SIZE}.")
     return found
 
 
-def draw_odds_report(cards: list[str] | str, deck_text: str = "", min_copies: int = 1,
+def draw_odds_report(cards: list[str] | str = "", deck_text: str = "", min_copies: int = 1,
                      by_turn: int = 0, on_play: bool = True, mulligan: int = 0,
-                     deck_size: int = 60, copies: int = 0) -> dict:
+                     deck_size: int = 60, copies: int = 0, max_cost: int = -1) -> dict:
     """Everything the reply needs, as plain data. Raises ValueError with a
     message for the user."""
     names = _split_names(cards)
-    _check_arguments(names, min_copies, by_turn, mulligan)
-    report = _count_wanted(names, deck_text, deck_size, copies)
+    _check_arguments(names, min_copies, by_turn, mulligan, max_cost)
+    report = _count_wanted(names, deck_text, deck_size, copies, max_cost)
     size, wanted = report["deck_size"], report["copies"]
     columns = sorted({k for k in _TABLE_COPIES + (wanted,) if 0 < k <= size})
 
@@ -186,7 +209,7 @@ def draw_odds_report(cards: list[str] | str, deck_text: str = "", min_copies: in
         return float(probability(size, wanted, min_copies, by_turn, on_play, alter))
 
     report.update(
-        names=names, min_copies=min_copies, by_turn=by_turn, on_play=on_play, mulligan=mulligan,
+        names=names, max_cost=max_cost, min_copies=min_copies, by_turn=by_turn, on_play=on_play, mulligan=mulligan,
         answer=asked(mulligan), answer_without_mulligan=asked(0),
         columns=columns, table=odds_table(size, columns, min_copies, on_play, mulligan),
     )
@@ -202,21 +225,46 @@ def _percent(chance: float) -> str:
     return f"{chance * 100:.2f}%"
 
 
+_MAX_NAMES_IN_SENTENCE = 3
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _wanted_label(r: dict) -> str:
+    """What was asked about, short enough for one sentence."""
+    limit = f" costing {r['max_cost']} or less" if r["max_cost"] >= 0 else ""
+    if not r["names"]:
+        return f"any character{limit} ({_plural(len(r['matched']), 'card')})"
+    if len(r["names"]) <= _MAX_NAMES_IN_SENTENCE:
+        return " / ".join(r["names"]) + limit
+    if r["matched"]:
+        return f"any of the named cards{limit} ({_plural(len(r['matched']), 'card')})"
+    return f"any of {len(r['names'])} names{limit}"
+
+
 def _answer_sentence(r: dict) -> str:
     who = "going first" if r["on_play"] else "going second"
     when = f"by your turn {r['by_turn']}" if r["by_turn"] else "in your opening hand"
-    alter = f", putting back up to {r['mulligan']}" if r["mulligan"] else ", no mulligan"
+    alter = (f", assuming you put back every other card, up to {r['mulligan']}"
+             if r["mulligan"] else ", no mulligan")
     compare = (f" ({_percent(r['answer_without_mulligan'])} with no mulligan)"
                if r["mulligan"] else "")
     return (f"{who.capitalize()}{alter}: **{_percent(r['answer'])}** to have at least "
-            f"{r['min_copies']} of {' / '.join(r['names'])} {when}{compare}. "
+            f"{r['min_copies']} of {_wanted_label(r)} {when}{compare}. "
             f"Copies counted: {r['copies']} in {r['deck_size']} cards.")
 
 
+def _card_lines(title: str, cards: list[tuple]) -> list[str]:
+    if not cards:
+        return []
+    return ["", title] + [f"- {qty}x {name} (cost {cost})" for name, qty, cost in cards]
+
+
 def _counted_lines(r: dict) -> list[str]:
-    lines = []
-    if r["matched"]:
-        lines += ["", "Counted from the deck:"] + [f"- {q}x {name}" for name, q in r["matched"]]
+    lines = _card_lines("Counted from the deck:", r["matched"])
+    lines += _card_lines(f"Left out, costing more than {r['max_cost']}:", r["too_expensive"])
     if r["absent"]:
         lines += ["", "Not in the deck: " + ", ".join(r["absent"])]
     if r["unrecognized"]:
@@ -239,8 +287,8 @@ def _table_lines(r: dict) -> list[str]:
 
 
 def format_draw_odds(r: dict) -> str:
-    alter = (f"To alter it, keep every wanted card, put up to {r['mulligan']} others on the "
-             "bottom, draw that many, then shuffle." if r["mulligan"] else "No mulligan.")
+    alter = (f"To alter it, keep every wanted card, put every other card (up to {r['mulligan']}) "
+             "on the bottom, draw that many, then shuffle." if r["mulligan"] else "No mulligan.")
     model = (f"Model: {OPENING_HAND}-card opening hand. {alter} "
              "The player going first doesn't draw on turn 1. Only each turn's normal draw is "
              "counted: no card-draw effects, searches or Shift.")
@@ -249,12 +297,14 @@ def format_draw_odds(r: dict) -> str:
 
 def register(mcp) -> None:
     @mcp.tool()
-    def draw_odds(cards: list[str] | str, deck_list: str = "", deck_path: str = "",
+    def draw_odds(cards: list[str] | str = "", deck_list: str = "", deck_path: str = "",
                   min_copies: int = 1, by_turn: int = 0, on_play: bool = True,
-                  mulligan: int = 0, deck_size: int = 60, copies: int = 0) -> str:
+                  mulligan: int = 0, deck_size: int = 60, copies: int = 0,
+                  max_cost: int = -1) -> str:
         """
         Use this for "what are the odds I draw X by turn N?", "how many copies
-        should I run?" or "can I count on my Shift base early?".
+        should I run?", "can I count on my Shift base early?" or "do I have a
+        turn-2 play?".
 
         Exact chance of having at least `min_copies` of the wanted cards, plus
         a table for the opening hand and turns 1-8 with 1 to 4 copies (and the
@@ -265,16 +315,19 @@ def register(mcp) -> None:
         Args:
             cards: One or more card names, counted as interchangeable. With a
                 deck, a name without a subtitle ("Stitch") counts every version
-                of that character in it. A single string is split on ";".
+                of that character in it. A single string is split on ";". May be
+                empty with max_cost: then every character up to that cost.
             deck_list: Deck list text, one "4x Card Name" per line.
             deck_path: Or a path to a deck file.
             min_copies: How many of them you need.
             by_turn: Your own turn number; 0 is the opening hand.
             on_play: True if you go first (no draw on turn 1).
-            mulligan: Most other cards you'd put back (0-7). Wanted cards are
-                always kept.
+            mulligan: Assume every unwanted card is put back, up to this many
+                (0-7). Wanted cards are always kept.
             deck_size: Deck size, only without a deck.
             copies: Copies in the deck, only without a deck (required then).
+            max_cost: Count only cards costing this or less (-1: no limit).
+                Needs a deck. Use it for a Shift base, or an early play.
         """
         try:
             if not deck_list.strip() and deck_path.strip():
@@ -285,7 +338,7 @@ def register(mcp) -> None:
             return f"Couldn't read deck_path: {e}"
         try:
             report = draw_odds_report(cards, deck_list, min_copies, by_turn, on_play,
-                                      mulligan, deck_size, copies)
+                                      mulligan, deck_size, copies, max_cost)
         except ValueError as e:
             return f"Error: {e}"
         except OSError as e:

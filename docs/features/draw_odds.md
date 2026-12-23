@@ -6,12 +6,40 @@ base early. It reads deck files and never writes anything.
 
 ## Example
 
+A made-up deck, saved as `my_deck.md`:
+
 ```
-draw_odds(cards=["Stitch - Rock Star"], copies=4, by_turn=3, mulligan=7)
+4x Stitch - New Dog
+4x Stitch - Rock Star
+4x Ariel - On Human Legs
+4x Ariel - Spectacular Singer
+4x Be Our Guest
+4x Cinderella - Gentle and Kind
+4x Control Your Temper!
+4x Dinglehopper
+4x Goofy - Musketeer
+4x Hades - King of Olympus
+4x Hades - Lord of the Underworld
+4x Hakuna Matata
+4x Healing Glow
+4x HeiHei - Boat Snack
+4x Just in Time
+```
+
+Can you count on a cheap Stitch to Shift onto?
+
+```
+draw_odds(cards=["Stitch"], deck_path="my_deck.md", max_cost=2, by_turn=3, mulligan=7)
 ```
 
 ```
-Going first, putting back up to 7: **71.44%** to have at least 1 of Stitch - Rock Star by your turn 3 (48.75% with no mulligan). Copies counted: 4 in 60 cards.
+Going first, assuming you put back every other card, up to 7: **71.44%** to have at least 1 of Stitch costing 2 or less by your turn 3 (48.75% with no mulligan). Copies counted: 4 in 60 cards.
+
+Counted from the deck:
+- 4x Stitch - New Dog (cost 1)
+
+Left out, costing more than 2:
+- 4x Stitch - Rock Star (cost 6)
 
 Chance of at least 1, by number of copies in the deck:
 
@@ -27,28 +55,29 @@ Chance of at least 1, by number of copies in the deck:
 | 7 | 6 | 32.01% | 54.13% | 69.29% | 79.62% |
 | 8 | 7 | 33.46% | 56.08% | 71.25% | 81.35% |
 
-Model: 7-card opening hand. To alter it, keep every wanted card, put up to 7 others on the bottom, draw that many, then shuffle. The player going first doesn't draw on turn 1. Only each turn's normal draw is counted: no card-draw effects, searches or Shift.
+Model: 7-card opening hand. To alter it, keep every wanted card, put every other card (up to 7) on the bottom, draw that many, then shuffle. The player going first doesn't draw on turn 1. Only each turn's normal draw is counted: no card-draw effects, searches or Shift.
 ```
 
-With a deck, pass `deck_path` or `deck_list` and leave `copies` out. The reply
-then lists which deck cards it counted.
+Other calls:
 
 ```
-draw_odds(cards=["Lilo", "Stitch"], deck_path="/path/to/deck.md", by_turn=3)
+draw_odds(deck_path="my_deck.md", max_cost=2, by_turn=2)       # any turn-2 play: every character costing 2 or less
+draw_odds(cards=["a four-of"], copies=4, by_turn=5)            # no deck, just a copy count
 ```
 
 ## Arguments
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `cards` | required | One or more names, counted as interchangeable. With a deck, a full name ("Stitch - Rock Star") or a character name ("Stitch") that stands for every version of it in the deck. A single string is split on ";", since card names can contain commas. |
+| `cards` | none | One or more names, counted as interchangeable. With a deck, a full name ("Stitch - Rock Star") or a character name ("Stitch") that stands for every version of it in the deck. A single string is split on ";", since card names can contain commas. May be left out with `max_cost`, which then counts every character up to that cost. |
 | `deck_list`, `deck_path` | none | The deck. `deck_list` wins if both are given. |
 | `min_copies` | 1 | How many of the wanted cards you need. |
 | `by_turn` | 0 | Your own turn number, after its draw. 0 is the opening hand. |
 | `on_play` | true | True if you go first. |
-| `mulligan` | 0 | Most other cards you'd put back, 0 to 7. |
+| `mulligan` | 0 | Assumes you put back every unwanted card, up to this number (0 to 7). |
 | `deck_size` | 60 | Only without a deck. |
 | `copies` | none | Only without a deck, and required then. |
+| `max_cost` | -1 (no limit) | Count only cards costing this much or less. Needs a deck. |
 
 ## The rules used
 
@@ -84,13 +113,14 @@ Hypergeometric, computed exactly. With N cards in the deck, K of them wanted:
 
 - Only the normal draw of each turn is counted. Card-draw effects, searching
   and looking at the top of the deck raise your real odds.
-- The mulligan is the one that only cares about the cards you asked for. A real
-  one also keeps other good cards, which lowers these odds.
+- With `mulligan`, you throw back every other card to find the ones you asked
+  about. A real hand keeps other good cards too, so these odds are a ceiling.
 - It's the chance of having seen the cards, not of being able to play them: it
   ignores ink, and cards you inked or already played still count.
-- A character name counts every version in the deck, including ones that are
-  too expensive to be a Shift base. To check a Shift base, list the cheap
-  versions by their full names.
+- A character name counts every version in the deck, including ones too
+  expensive to be a Shift base or an early play. Set `max_cost` for those
+  questions. The reply lists what was counted and what was left out.
+- `max_cost` uses the printed cost. It ignores Shift costs and discounts.
 - Lines in the deck that aren't recognized cards count toward its size but are
   never wanted. Sideboard cards are left out.
 - Decks of 7 to 500 cards.
