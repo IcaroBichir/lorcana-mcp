@@ -2,7 +2,52 @@
 
 ## Unreleased
 
-**`enrich_csv`: Donald Duck - Taxi Driver promo now goes into the dreamborn file** as set 14, card `1/P4` (confirmed on its dreamborn.ink card page).
+**Do this once after updating:** run `enrich_csv` on your collection again without `cache_path`. Files enriched by earlier versions mark some inkable cards as not inkable.
+
+**Card matching**
+- Looking up an exact card name always returns that card. "Sabotage", "Break" and "Mirage" used to return a different, newer card.
+- An unknown name gets suggestions instead of a random card. Close matches are labelled as such, and never change the character.
+- Cards TCGPlayer spells differently (Hector/Héctor, Chien-Po, Te Ka) count as owned.
+- `list_printings` shows each printing under its own set. `find_song_synergies` accepts exact names such as "Let It Go". `search_cards` finds ability phrases that wrap across lines.
+
+**Deck lists and legality**
+- `analyze_deck` checks that every card is Core-legal today and names the ones that aren't. It shows "?" instead of "✓" on anything it can't confirm, and doesn't count unrecognized cards toward the 60.
+- Unknown lines are listed with suggestions, never swapped for a similar card.
+- More list styles work: `4× Card`, `Card x4`, `Card (4)`, set tags such as `[WHI] 133`, section headers, and `# notes`. Sideboard cards are left out, and the reply says how many.
+- Copy limits come from the card itself (The Glass Slipper 2, Dalmatian Puppy 99).
+- A card is legal if any printing with its name is. Promos no longer take another card's legality, and Illumineer's Quest co-op cards are never shown as legal.
+
+**Prices**
+- Every price belongs to one exact printing: set, card number and finish. `refresh_prices` no longer gives foils the Normal price.
+- `what_am_i_missing` and `build_deck` price missing cards at the cheapest printing on TCGplayer and name it. They used to take the price of a copy you already own, which could be an Enchanted.
+- `list_printings` lists the TCGplayer price of every printing and finish of a card.
+- If prices for a set can't be downloaded, its last known prices are used and dated. Downloads are also several times faster.
+
+**Collection files**
+- `enrich_csv` reads card data from LorcanaJSON for every set, which fixes the wrong Inkable values in Whispers in the Well, Winterspell and Azurite Sea.
+- It retries blank rows from `cache_path`, fills promos with a "(…)" note, and lists every row left out of the dreamborn file.
+- `audit_csv` reports blank fields and cards it has no data for.
+- Songs are "Action - Song" and dual ink is "Amber-Steel" in every set.
+- **Donald Duck - Taxi Driver** promo now goes into the dreamborn file as set 14, card `1/P4` (confirmed on its dreamborn.ink card page).
+
+**Game reviews**
+- `analyze_game_log` reads logs that name both players ("Player 1"/"Player 2" or usernames). Pass `player` to say which side you were.
+- It warns when it couldn't understand part of a log, and uses the opponent's opening hand when the log shows it.
+- Fixed: missing Shift plays, undone quests counted as real, losses counted twice, and one-line logs that dropped some plays.
+
+**Deck builders**
+- Infinity decks are limited to 2 inks, as the official Tournament Rules require.
+- Sealed and collection builds no longer come up short while playable copies are left.
+- Format Coconut: dual-ink Coconuts can be built, "Pocahontas" resolves, the associated character is filled to its limit, and Nick Wilde decks can run 4 Pawpsicle.
+- Poorcana builds include cards reprinted at Common or Uncommon.
+
+**Reliability and install**
+- An outage at lorcana-api.com no longer stops `enrich_csv` or `audit_csv`.
+- The cache no longer loses data when several servers run at once, survives a damaged file, and works without a writable folder. Repeat lookups are much faster.
+- Running `lorcana-mcp` with no command starts the server, and the registry entry passes `serve`.
+- The Claude Desktop bundle lists `analyze_game_log`, and the server reports its own version.
+
+**For contributors:** owned counts and missing-card pricing moved to `collection.py`. New tools live in their own module; see `docs/features/README.md`.
 
 ## 2.11.1 — 2026-12-21
 

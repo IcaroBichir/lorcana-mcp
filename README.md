@@ -240,7 +240,7 @@ Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, 
 
 > "Review this game. I was on my Toy Tribal deck: decks/toy_tribal.md"
 
-In duels.ink, open the in-game log panel after the match and copy everything. Paste it as is. It works with one event per line and with the run-together single line some copies produce. "You" in the log is you.
+In duels.ink, open the in-game log panel after the match and copy everything. Paste it as is. It works with one event per line and with the run-together single line some copies produce. "You" in the log is you. If the log names both players instead, say which one you were (`player="1"`, `"2"` or the name).
 
 The review replays the game: lore, ink and both boards, your hand (from your own draws), and every banish with its cause. "Free undo" steps are rolled back first. You get a per-turn table (ink inked, cards played with ink paid vs. available, songs, quests, lore), the opponent's inks and the cards they showed, the closest known tournament list in their inks, the key moments, and a numbered list of tips. Pass `deck_list` or `deck_path` to also check the game against your deck (low-count payoffs you inked, 3–4-ofs that never showed up, cards that aren't in the list). The opponent's hand is hidden and duels.ink doesn't itemise activated-ability or ink-drop payments, so treat the tips as things to check, not verdicts.
 
