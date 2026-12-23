@@ -39,6 +39,7 @@ mcp = FastMCP(
         "Use these tools to enrich Disney Lorcana TCG collection exports from TCGPlayer, "
         "look up individual card data, resolve an informal/misspelled card name, "
         "search the full card pool by filters, find characters that can sing a given song, "
+        "compare every printing of a card side by side (list_printings), "
         "filter a collection by play format, "
         "audit an enriched collection for stale or wrong card data, "
         "analyze a deck list for curve, composition, and format legality, "
@@ -1384,11 +1385,10 @@ _BUILD_DECK_DISCLAIMER = (
     "stat efficiency, and keyword value. It has scoped synergy awareness for named "
     "Shift/Duo Shift/Combo Shift/Potato Shift payoffs (boosted alongside their matching "
     "enablers — see \"Shift synergies built together\" above, if any landed) and, for "
-    "format=\"coconut\", a hand-curated tag per Coconut card (see CLAUDE.md's \"Format "
-    "Coconut\" section), but it still does not detect general multi-card combos or synergy "
-    "packages (e.g. the Merlin/Mim Bounce Loop, the Steelsong package, subtype-targeted "
-    "Shift like Floodborn/Madrigal/Puppy/Red Panda Shift — see CLAUDE.md's \"Key combos and "
-    "synergies\"). Review the decklist before playing; swap in known synergy pieces manually._"
+    "format=\"coconut\", a hand-curated tag per Coconut card, but it still does not detect "
+    "general multi-card combos or synergy packages (e.g. bounce loops, song packages, "
+    "subtype-targeted Shift like Floodborn/Madrigal/Puppy/Red Panda Shift). Review the "
+    "decklist before playing; swap in known synergy pieces manually._"
 )
 
 
@@ -1497,7 +1497,7 @@ def build_deck(
 
     format="coconut" builds for Format Coconut (Ravensburger's multiplayer
     singleton beta, open since 2026-07-28 — rules/card pool may still
-    change; see the project CLAUDE.md's "Format Coconut" section). It needs
+    change; 60+ cards, played to 25 lore). It needs
     coconut_card, allows up to 3 ink colors (they must include the Coconut's
     own ink, or both inks for a dual-ink Coconut), has no rotation, and every released card is legal except the
     Coconut beta ban list (currently Bend to My Will, banned 2026-11-03), and every card in the build is capped at 1

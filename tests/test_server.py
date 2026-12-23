@@ -1050,3 +1050,12 @@ class TestServerVersion:
     def test_missing_private_attribute_is_ignored(self):
         from lorcana_mcp.server import _set_server_version
         _set_server_version(object())
+
+
+def test_user_visible_text_is_self_contained():
+    import asyncio
+    from lorcana_mcp.server import _BUILD_DECK_DISCLAIMER, mcp
+    texts = [_BUILD_DECK_DISCLAIMER, mcp.instructions]
+    texts += [t.description for t in asyncio.run(mcp.list_tools())]
+    assert not any("CLAUDE.md" in t for t in texts)
+    assert "list_printings" in mcp.instructions
