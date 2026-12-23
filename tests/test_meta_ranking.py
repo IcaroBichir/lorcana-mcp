@@ -184,6 +184,13 @@ def test_max_cost_picks_an_affordable_list_and_still_counts_the_group():
     assert cheap.similar == 1
 
 
+def test_order_holds_when_max_cost_swaps_in_a_farther_list():
+    dear, far = _ranked(_meta({"A": 60}), free=30, unit_price=9.0), _ranked(_meta({"A": 60}), free=5)
+    middle = mr.compare_list(_meta({"B": 60}, inks="Amber/Ruby"), mr.Pool({"b": 10}, {"b": 10}))
+    middle.prices = {"B": {"unit_price": 1.0}}
+    assert mr.pick_lists([[dear, far], [middle]], max_cost=60) == [middle, far]
+
+
 # ── Reading the lists ──────────────────────────────────────────────────────────
 
 class TestMetaLists:
@@ -312,6 +319,12 @@ class TestTool:
     def test_closest_list_comes_first_whatever_the_published_order(self, world):
         result = mr.rank_meta_decks(world.collection({n: 2 for n in _RUBY}))
         assert result.index("Bob") < result.index("Ann")
+
+    def test_the_closest_of_a_similar_group_stands_for_it(self, world):
+        swapped = [*_lines(_STEEL[:25]), *_lines(_RUBY[:5])]
+        world.events["new-cup"]["decklists"] = [_entry("1st — Ann", _lines(_STEEL)), _entry("Top 8 — Cy", swapped)]
+        result = mr.rank_meta_decks(world.collection({n: 2 for n in [*_STEEL[:25], *_RUBY[:5]]}))
+        assert "Cy" in result and "Ann" not in result and "| $0.00 | yes | 1 |" in result
 
     def test_a_61_card_list_needs_all_61(self, world):
         world.events["new-cup"]["decklists"] = [_entry("1st — Ann", ["3x " + _STEEL[0], *_lines(_STEEL[1:])])]
