@@ -959,6 +959,12 @@ def dedupe_by_full_name(cards: list[dict]) -> list[dict]:
     return result
 
 
+def _flat_text(text: str) -> str:
+    """Lowercased, with every line break or run of spaces as one space.
+    LorcanaJSON's fullText breaks lines where the printed card does."""
+    return " ".join((text or "").split()).lower()
+
+
 def filter_cards(
     cards: list[dict],
     colors: list[str] | None = None,
@@ -974,11 +980,12 @@ def filter_cards(
     """Filter LorcanaJSON cards by any combination of the given criteria.
 
     `colors` matches if the card has ANY of the given colors (dual-ink cards
-    match on either half). All other filters are ANDed together.
+    match on either half). All other filters are ANDed together. `ability_text`
+    ignores case, line breaks and extra spaces.
     """
     colors_lower = {c.lower() for c in colors} if colors else None
     set_name_lower = set_name.lower() if set_name else ""
-    ability_text_lower = ability_text.lower() if ability_text else ""
+    ability_text_flat = _flat_text(ability_text)
     subtype_lower = subtype.lower() if subtype else ""
 
     result = []
@@ -1008,7 +1015,7 @@ def filter_cards(
         if keyword and not _card_has_keyword(c, keyword):
             continue
 
-        if ability_text_lower and ability_text_lower not in c.get("fullText", "").lower():
+        if ability_text_flat and ability_text_flat not in _flat_text(c.get("fullText", "")):
             continue
 
         if subtype_lower and subtype_lower not in [s.lower() for s in (c.get("subtypes") or [])]:

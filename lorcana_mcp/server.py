@@ -735,7 +735,8 @@ def search_cards(
         cost_min: Minimum ink cost, inclusive. Pass -1 (default) for no minimum.
         cost_max: Maximum ink cost, inclusive. Pass -1 (default) for no maximum.
         keyword: Keyword ability name, e.g. "Evasive", "Rush", "Bodyguard", "Shift".
-        ability_text: Substring to search for in full ability text (case-insensitive).
+        ability_text: Phrase to search for in full ability text (ignores case, line
+                      breaks and extra spaces).
         subtype: Subtype/classification, e.g. "Toy", "Hero", "Villain", "Princess".
         offset: Pagination offset, 0-based.
         limit: Max results in this page (default 25, capped at 200).

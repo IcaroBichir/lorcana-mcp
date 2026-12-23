@@ -368,6 +368,11 @@ class TestFilterCards:
         result = filter_cards(_CARDS, keyword="Evasive")
         assert [c["fullName"] for c in result] == ["Elsa - Spirit of Winter"]
 
+    def test_ability_text_ignores_line_breaks_and_extra_spaces(self):
+        card = {"fullName": "Wrapped", "cost": 1, "fullText": "Banish chosen\nopposing  character."}
+        assert filter_cards([card], ability_text="chosen opposing character") == [card]
+        assert filter_cards([card], ability_text="chosen  opposing\ncharacter") == [card]
+
     def test_filter_by_ability_text_substring(self):
         result = filter_cards(_CARDS, ability_text="remove up to 3 damage")
         assert [c["fullName"] for c in result] == ["Cleansing Rainwater"]
