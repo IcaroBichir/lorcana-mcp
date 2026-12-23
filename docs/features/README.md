@@ -21,3 +21,4 @@ A feature never imports `server.py` or another feature. Shared code is in:
 | `deck.py` | Reading deck lists and deck files |
 | `collection.py` | Owned counts from a collection file, and the cost of missing cards |
 | `pricing.py` | TCGplayer prices per exact printing |
+| `gamelog.py` | Reading a duels.ink game log |

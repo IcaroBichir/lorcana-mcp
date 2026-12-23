@@ -6,6 +6,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
+from . import game_history
 from .api import (
     match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
     fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
@@ -2249,7 +2250,7 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
 
 # Self-contained feature modules. Each has a register(mcp) that adds its tools
 # and never imports server.py. See docs/features/README.md.
-FEATURES: tuple = ()
+FEATURES: tuple = (game_history,)
 
 for _feature in FEATURES:
     _feature.register(mcp)
