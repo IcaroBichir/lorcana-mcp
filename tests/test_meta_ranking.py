@@ -144,6 +144,13 @@ def test_finish_rank(place, rank):
     assert mr.finish_rank(place) == rank
 
 
+def test_order_prefers_finish_over_date_then_the_newest_event():
+    old_win = _ranked(_meta({"A": 60}, place="1st", date="2026-10-25"))
+    new_top8 = _ranked(_meta({"A": 60}, date="2026-12-01"))
+    old_top8 = _ranked(_meta({"A": 60}, date="2026-11-01"))
+    assert sorted([old_top8, new_top8, old_win], key=mr._sort_key) == [old_win, new_top8, old_top8]
+
+
 def _ranked(meta, free=0, unit_price=1.0):
     r = mr.compare_list(meta, mr.Pool({"a": free}, {"a": free}))
     r.prices = {n: {"unit_price": unit_price} for n in meta.cards}
@@ -302,9 +309,24 @@ class TestTool:
         monkeypatch.setattr(mr, "fetch_duels_ink", down)
         assert "| not confirmed |" in mr.rank_meta_decks(world.collection({_STEEL[0]: 1}))
 
+    def test_closest_list_comes_first_whatever_the_published_order(self, world):
+        result = mr.rank_meta_decks(world.collection({n: 2 for n in _RUBY}))
+        assert result.index("Bob") < result.index("Ann")
+
+    def test_a_61_card_list_needs_all_61(self, world):
+        world.events["new-cup"]["decklists"] = [_entry("1st — Ann", ["3x " + _STEEL[0], *_lines(_STEEL[1:])])]
+        result = mr.rank_meta_decks(world.collection({n: 2 for n in _STEEL}))
+        assert "**60/61** | 0 | 1 | $1.00" in result
+        assert "#1 has 61 cards as published." in result
+
+    def test_61_card_list_ranks_after_a_60_card_one_with_the_same_usable_count(self):
+        long, exact = _ranked(_meta({"A": 61}, place="1st"), free=10), _ranked(_meta({"A": 60}), free=10)
+        assert (long.short, exact.short) == (51, 50)
+
     def test_max_cost_and_limit(self, world):
         mine = world.collection({n: 2 for n in _STEEL[:25]})
-        assert "Bob" not in mr.rank_meta_decks(mine, max_cost=10)
+        within = mr.rank_meta_decks(mine, max_cost=10)
+        assert "Bob" not in within and "Only lists that cost $10.00 or less to finish" in within
         assert "The cheapest is Amber/Steel Songs — Ann, at $10.00" in mr.rank_meta_decks(mine, max_cost=9)
         limited = mr.rank_meta_decks(mine, limit=1)
         assert "Bob" not in limited and "1 more deck(s) not shown" in limited
