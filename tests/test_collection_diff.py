@@ -353,3 +353,10 @@ def test_every_list_stops_at_40(tmp_path):
     watched = text.split("## Watchlist")[1].split("## ")[0]
     assert watched.count("\n- ") == 41 and "- …and 5 more" in watched
     assert "1 × Unknown 39, and 5 more" in text and "Unknown 40" not in text
+
+
+def test_a_watchlist_too_long_to_be_a_file_name_is_read_as_names(monkeypatch):
+    def too_long(path):
+        raise OSError(36, "File name too long")
+    monkeypatch.setattr("pathlib.Path.is_file", too_long)
+    assert cd.read_watchlist("Elsa - Snow Queen") == ["Elsa - Snow Queen"]

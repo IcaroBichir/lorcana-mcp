@@ -296,11 +296,18 @@ def deck_progress(path: str, old_owned: dict[str, int], new_owned: dict[str, int
     }
 
 
+def _is_file(text: str) -> bool:
+    try:
+        return Path(text).is_file()
+    except OSError:  # e.g. a list too long to be a file name
+        return False
+
+
 def read_watchlist(watchlist: str) -> list[str]:
     """Card names from a file path, or from the text itself (one per line)."""
     text = watchlist
     single = "\n" not in watchlist.strip()
-    if single and Path(watchlist.strip()).is_file():
+    if single and _is_file(watchlist.strip()):
         try:
             text = Path(watchlist.strip()).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
