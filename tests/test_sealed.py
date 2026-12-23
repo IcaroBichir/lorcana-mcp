@@ -170,6 +170,7 @@ class TestBuildSealedDeckTool:
         from lorcana_mcp.server import build_sealed_deck as tool
         with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_set_cards()):
             assert "No cards recognized" in tool("Nope Card")
+            assert "No cards recognized" in tool("Nope Card", set_name=" Hyperia City ")
 
 
 def test_pool_lines_the_parser_could_misread():

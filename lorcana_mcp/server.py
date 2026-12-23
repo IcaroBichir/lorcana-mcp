@@ -2116,7 +2116,7 @@ def build_sealed_deck(pool: str, ink_colors: str = "", set_name: str = "Hyperia 
     set_code = SETNAME_TO_LJCODE.get(set_name) if set_name else None
     if set_name and set_code is None:
         set_code = next(
-            (code for name, code in SETNAME_TO_LJCODE.items() if set_name.lower() in name.lower()), None
+            (code for name, code in SETNAME_TO_LJCODE.items() if set_name.strip().lower() in name.lower()), None
         )
         if set_code is None:
             return f'Unknown set "{set_name}". Pass e.g. "Hyperia City" or leave empty to search every set.'
