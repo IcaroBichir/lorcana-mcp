@@ -10,16 +10,18 @@ from .api import (
     match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
     fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
     DUELS_FORMAT_LABELS, lj_card_format_legal,
-    fetch_lorcana_json, fetch_lorcana_sets, filter_cards, filter_by_format,
+    fetch_lorcana_json, fetch_lorcana_sets, filter_cards,
     _card_colors, resolve_card as _resolve_card,
     singer_value, is_song, find_song_singers, is_quest_only_row,
     fetch_format_coconut_cards, resolve_coconut_card,
     is_banned, banned_formats, card_full_name, BAN_LIST_DATE,
 )
+from .collection import (
+    load_collection_csv, load_owned_counts, missing_price_notes, price_missing_entries, price_text,
+)
 from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .pricing import (
-    SOURCE as PRICE_SOURCE, Printing, load_price_book, outage_notes, price_notes,
-    printing_lines, saved_printing,
+    load_price_book, outage_notes, price_notes, printing_lines,
 )
 from .deck import analyze_deck as _analyze_deck, what_am_i_missing as _what_am_i_missing
 from .deckbuilder import (
@@ -34,7 +36,7 @@ from .sealed import (
     _color_subset_ok as _sealed_subset,
 )
 from .meta import format_meta_snapshot
-from .names import name_key, strip_promo_suffix
+from .names import name_key
 from .update_check import startup_stderr_notice, get_meta_notice
 
 mcp = FastMCP(
@@ -72,106 +74,6 @@ def _set_server_version(server: FastMCP) -> None:
 
 
 _set_server_version(mcp)
-
-
-def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Printing]]:
-    """(owned quantity, cheapest saved printing), each by card_key(Product Name).
-
-    card_key ignores accents, punctuation and spacing, so TCGPlayer's "Hector"
-    counts for LorcanaJSON's "Héctor". Look both up with card_key too.
-
-    The printing carries the CSV's own TCG Market Price, a fallback for when
-    TCGplayer prices are unavailable (see pricing.saved_printing).
-    """
-    counts: dict[str, int] = {}
-    prices: dict[str, Printing] = {}
-    with open(csv_path, newline="", encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            # Quest-only Illumineer's Quest cards (scenario deck, tokens) are
-            # never owned for deck building; player-deck reprints count.
-            if is_quest_only_row(row):
-                continue
-            name = strip_promo_suffix(row.get("Product Name", ""))
-            if not name:
-                continue
-            key = card_key(name)
-
-            try:
-                qty = int(float(row.get("Add to Quantity", "0") or "0"))
-            except ValueError:
-                qty = 0
-            if qty > 0:
-                counts[key] = counts.get(key, 0) + qty
-
-            saved = saved_printing(row)
-            if saved and (key not in prices or saved.price < prices[key].price):
-                prices[key] = saved
-
-    return counts, prices
-
-
-def _load_owned_counts(csv_path: str) -> dict[str, int]:
-    """card_key(Product Name) -> total owned quantity."""
-    return _load_collection_csv(csv_path)[0]
-
-
-def _price_missing_entries(entries: list[dict], owned_prices: dict[str, Printing]) -> dict:
-    """Price each {"name","needed","owned","missing"} entry at its cheapest
-    printing on TCGplayer. The price saved in the collection file is only used
-    for a card TCGplayer has no price for.
-
-    Order-preserving: `entries` in the result adds `printing`, `unit_price`,
-    `line_cost` (None if unpriced) and `is_saved` (True for a price from the
-    collection file). `owned_prices` is keyed by card_key, as
-    _load_collection_csv returns it. `priced`/`unpriced` are subsets for summary counts.
-    """
-    book = None
-    try:
-        book = load_price_book(fetch_lorcana_json())
-    except Exception:
-        pass
-
-    priced_entries: list[dict] = []
-    for e in entries:
-        live = book.cheapest(e["name"]) if book else None
-        printing = live or owned_prices.get(card_key(e["name"]))
-        priced_entries.append({
-            **e, "printing": printing, "is_saved": live is None and printing is not None,
-            "unit_price": printing.price if printing else None,
-            "line_cost": printing.price * e["missing"] if printing else None,
-        })
-
-    priced = [e for e in priced_entries if e["unit_price"] is not None]
-    return {
-        "entries": priced_entries,
-        "priced": priced,
-        "unpriced": [e for e in priced_entries if e["unit_price"] is None],
-        "total_cost": sum(e["line_cost"] for e in priced),
-        "live_price_failed": book is None,
-        "outage_notes": outage_notes(book.failed_sets, book.stale_sets) if book else [],
-    }
-
-
-def _price_text(entry: dict) -> str:
-    """"$1.14: 3 × $0.38, Winterspell #140, Normal" for one priced entry."""
-    if entry["unit_price"] is None:
-        return "price unknown"
-    text = (f"${entry['line_cost']:.2f}: {entry['missing']} × ${entry['unit_price']:.2f}, "
-            f"{entry['printing'].label}")
-    return text + (" — price saved in your collection file" if entry["is_saved"] else "")
-
-
-def _price_notes(priced: dict) -> list[str]:
-    """Where the prices of a _price_missing_entries result come from, and what's missing."""
-    notes = []
-    if any(not e["is_saved"] for e in priced["priced"]):
-        notes.append(f"_{PRICE_SOURCE}, cheapest printing of each card — "
-                     "a daily snapshot, not a quote._")
-    if priced["live_price_failed"]:
-        notes.append("_Could not fetch live TCGplayer prices"
-                     + (" — saved prices from your collection file are used instead and may be old._"
-                        if priced["priced"] else " — cost estimate unavailable._"))
-    return notes + priced["outage_notes"]
 
 
 @mcp.tool()
@@ -1002,7 +904,7 @@ def find_song_synergies(
     if not matches:
         return f"{note}No characters can sing a song costing {song_cost}."
 
-    owned = _load_owned_counts(collection_csv) if collection_csv else None
+    owned = load_owned_counts(collection_csv) if collection_csv else None
 
     total = len(matches)
     page = matches[:limit]
@@ -1454,7 +1356,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
         collection_csv: Absolute path to an enriched Lorcana collection CSV.
     """
     try:
-        owned_counts, owned_prices = _load_collection_csv(collection_csv)
+        owned_counts, owned_prices = load_collection_csv(collection_csv)
     except FileNotFoundError as e:
         return f"Error: {e}"
 
@@ -1477,11 +1379,11 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     if short:
         lines.append(f"### Missing or short ({len(short)})")
 
-        priced = _price_missing_entries(short, owned_prices)
+        priced = price_missing_entries(short, owned_prices)
         for e in priced["entries"]:
             lines.append(
                 f"- {e['name']} — need {e['needed']}, own {e['owned']}, "
-                f"missing {e['missing']} ({_price_text(e)})"
+                f"missing {e['missing']} ({price_text(e)})"
             )
         lines.append("")
 
@@ -1489,7 +1391,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
         if priced_count:
             note = "" if priced_count == len(short) else f" ({len(short) - priced_count} card(s) had no price data)"
             lines.append(f"**Estimated cost to complete: ${priced['total_cost']:.2f}**{note}")
-        lines.extend(_price_notes(priced))
+        lines.extend(missing_price_notes(priced))
         lines.append("")
 
     if result["unresolved"]:
@@ -1742,7 +1644,7 @@ def build_deck(
     owned_prices: dict[str, float] = {}
     if collection_csv and mode != "market":
         try:
-            owned_counts, owned_prices = _load_collection_csv(collection_csv)
+            owned_counts, owned_prices = load_collection_csv(collection_csv)
         except FileNotFoundError as e:
             return f"Error: {e}"
 
@@ -2009,12 +1911,12 @@ def build_deck(
             lines.append("### Ownership & cost to complete")
             lines.append(f"Already own {len(have_fully)}/{len(diff_entries)} unique cards in full.")
             if short:
-                priced = _price_missing_entries(short, owned_prices)
+                priced = price_missing_entries(short, owned_prices)
                 lines.append(f"\n**Missing or short ({len(short)}):**")
                 for e in priced["entries"]:
                     lines.append(
                         f"- {e['name']} — need {e['needed']}, own {e['owned']}, "
-                        f"missing {e['missing']} ({_price_text(e)})"
+                        f"missing {e['missing']} ({price_text(e)})"
                     )
                 priced_count = len(priced["priced"])
                 if priced_count:
@@ -2022,7 +1924,7 @@ def build_deck(
                         f" ({len(short) - priced_count} card(s) had no price data)"
                     )
                     lines.append(f"\n**Estimated cost to complete: ${priced['total_cost']:.2f}**{note}")
-                lines.extend(_price_notes(priced))
+                lines.extend(missing_price_notes(priced))
             else:
                 lines.append("You already own every card in this deck.")
             lines.append("")
@@ -2041,17 +1943,17 @@ def build_deck(
             {"name": card.get("fullName", ""), "needed": qty, "owned": 0, "missing": qty}
             for card, qty in sorted_picks
         ]
-        priced = _price_missing_entries(entries, {})
+        priced = price_missing_entries(entries, {})
         lines.append("### Full deck cost")
         if priced["priced"]:
             note = "" if not priced["unpriced"] else f" ({len(priced['unpriced'])} card(s) had no price data)"
             lines.append(f"**Estimated total: ${priced['total_cost']:.2f}**{note}")
-            lines += ["", *(f"- {e['name']} ({_price_text(e)})" for e in priced["priced"]), ""]
+            lines += ["", *(f"- {e['name']} ({price_text(e)})" for e in priced["priced"]), ""]
             if priced["unpriced"]:
                 lines.append("No price data: " + ", ".join(e["name"] for e in priced["unpriced"]))
         elif not priced["live_price_failed"]:
             lines.append("_No price data available for any card in this deck._")
-        lines.extend(_price_notes(priced))
+        lines.extend(missing_price_notes(priced))
         lines.append("")
 
     lines.append("---")
@@ -2294,7 +2196,8 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player:
                 with usernames, "1" is whoever took the first turn. Ignored
                 when the log says "You".
     """
-    from .gamelog import analyze_game_log as _analyze_log, format_game_review, read_deck_file
+    from .deck import read_deck_file
+    from .gamelog import analyze_game_log as _analyze_log, format_game_review
     deck_text = deck_list
     if not deck_text.strip() and deck_path.strip():
         try:
@@ -2347,6 +2250,14 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
                standings + decklists instead of the tier list.
     """
     return format_meta_snapshot(ink_colors, event) + get_meta_notice()
+
+
+# Self-contained feature modules. Each has a register(mcp) that adds its tools
+# and never imports server.py. See docs/features/README.md.
+FEATURES: tuple = ()
+
+for _feature in FEATURES:
+    _feature.register(mcp)
 
 
 def main() -> None:

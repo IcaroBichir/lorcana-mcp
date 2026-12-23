@@ -14,8 +14,9 @@ from pathlib import Path
 import pytest
 
 import lorcana_mcp
+from lorcana_mcp.deck import read_deck_file
 from lorcana_mcp.gamelog import (
-    OPP, YOU, analyze_game_log, format_game_review, player_labels, read_deck_file,
+    OPP, YOU, analyze_game_log, format_game_review, player_labels,
     split_card_list, split_log_lines,
 )
 

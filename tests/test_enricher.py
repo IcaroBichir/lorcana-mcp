@@ -423,7 +423,7 @@ class TestQuestCards:
         assert "No Common or Uncommon" in _filter_poorcana([_VINE])
 
     def test_owned_counts(self, tmp_path):
-        from lorcana_mcp.server import _load_collection_csv
+        from lorcana_mcp.collection import load_collection_csv
         p = tmp_path / "c.csv"
         cols = ["Set Name", "Product Name", "Card Type", "Add to Quantity", "TCG Market Price"]
         with open(p, "w", newline="", encoding="utf-8") as f:
@@ -433,7 +433,7 @@ class TestQuestCards:
                         "Card Type": "Character", "Add to Quantity": "3", "TCG Market Price": "1.00"})
             w.writerow({k: _FOIL.get(k, "7.53") for k in cols})
             w.writerow({k: _VINE.get(k, "0.50") for k in cols})
-        counts, _ = _load_collection_csv(str(p))
+        counts, _ = load_collection_csv(str(p))
         assert counts["mr incredible super strong"] == 4
         assert "yzma made by the vine" not in counts
 

@@ -317,7 +317,7 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
     Compare a deck list against owned card quantities.
 
     owned_counts maps api.card_key(card name) to total copies owned (see
-    server._load_owned_counts). Pricing isn't computed here — this stays
+    collection.load_owned_counts). Pricing isn't computed here — this stays
     price-free so it's easily testable; the caller cross-references missing
     entries against live prices.
 
@@ -337,3 +337,34 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
             "missing": max(needed - owned, 0),
         })
     return {"entries": entries, "unresolved": unresolved, "sideboard_cards": sideboard_cards}
+
+
+_STALE_HEADING = re.compile(r"\b(retired|archived|old|previous|superseded|budget|alt)\b", re.I)
+
+
+def read_deck_file(path: str) -> str:
+    """Pull a deck list out of a file such as a deck .md.
+
+    Deck notes often keep several lists (an official reference list, the
+    current import list, retired versions). Picks the first code block made
+    entirely of "4x Card Name" lines whose nearest heading mentions "import"
+    and isn't marked retired/archived/old/budget. Falls back to the first
+    such block of any heading, then to every list-shaped line in the file."""
+    text = open(path, encoding="utf-8").read()
+    line_re = re.compile(r"^\s*\d+\s*[xX]?\s+\S")
+    blocks = []
+    for m in re.finditer(r"```[^\n]*\n(.*?)```", text, re.S):
+        body = m.group(1)
+        if not body.strip() or not all(line_re.match(l) for l in body.strip().splitlines()):
+            continue
+        heads = re.findall(r"^#+\s*(.+)$", text[:m.start()], re.M)
+        blocks.append((heads[-1] if heads else "", body))
+    for head, body in blocks:
+        if "import" in head.lower() and not _STALE_HEADING.search(head):
+            return body
+    fresh = [b for h, b in blocks if not _STALE_HEADING.search(h)]
+    if fresh:
+        return fresh[0]
+    if blocks:
+        return blocks[0][1]
+    return "\n".join(l for l in text.splitlines() if line_re.match(l) and not l.lstrip().startswith("|"))

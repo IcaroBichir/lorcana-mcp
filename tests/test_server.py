@@ -21,6 +21,12 @@ _POOL_NAMES = json.loads(
 
 # ── tool registration ──────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _no_card_data_for_prices(monkeypatch):
+    """Tests here patch load_price_book, so the cards passed to it don't matter."""
+    monkeypatch.setattr("lorcana_mcp.collection.fetch_lorcana_json", lambda: [])
+
+
 def test_all_tools_registered():
     from lorcana_mcp.server import mcp
     names = {t.name for t in mcp._tool_manager.list_tools()}
@@ -655,7 +661,7 @@ class TestWhatAmIMissing:
         path = csv_file([])  # own nothing
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book(["Goofy - Musketeer"], 2.5)):
+             patch("lorcana_mcp.collection.load_price_book", return_value=flat_price_book(["Goofy - Musketeer"], 2.5)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Missing or short" in result
         assert "missing 4" in result
@@ -667,7 +673,7 @@ class TestWhatAmIMissing:
         path = csv_file([])
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([], 0)):
+             patch("lorcana_mcp.collection.load_price_book", return_value=flat_price_book([], 0)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "price unknown" in result
         assert "Could not fetch live TCGplayer prices" not in result
@@ -676,7 +682,7 @@ class TestWhatAmIMissing:
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
-             patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
+             patch("lorcana_mcp.collection.fetch_lorcana_json", side_effect=RuntimeError("network down")):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Could not fetch live TCGplayer prices" in result
 
@@ -707,7 +713,7 @@ class TestWhatAmIMissing:
         pool = [_wam_card("Goofy - Musketeer"), _wam_card("Elsa - Spirit of Winter")]
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.load_price_book", **price_book):
+             patch("lorcana_mcp.collection.load_price_book", **price_book):
             return what_am_i_missing(deck, path)
 
     def test_live_cheapest_printing_beats_the_owned_printings_price(self, csv_file):
@@ -738,7 +744,7 @@ class TestWhatAmIMissing:
                           "TCG Market Price": "1.25"}])
         pool = [_wam_card("Héctor Rivera - Gone to Pieces")]
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), \
-             patch("lorcana_mcp.server.load_price_book", side_effect=PricesUnavailable("down")):
+             patch("lorcana_mcp.collection.load_price_book", side_effect=PricesUnavailable("down")):
             from lorcana_mcp.server import what_am_i_missing
             result = what_am_i_missing("2x Héctor Rivera - Gone to Pieces", path)
         assert "$1.25" in result and "price unknown" not in result
@@ -913,7 +919,7 @@ class TestBuildDeckIdealMode:
 
         with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
-             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 1.5)):
+             patch("lorcana_mcp.collection.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 1.5)):
             result = build_deck("Amber", mode="ideal", format="core", collection_csv=path)
         assert "Ownership & cost to complete" in result
         assert "Missing or short" in result
@@ -967,7 +973,7 @@ class TestBuildDeckMarketMode:
         path = csv_file([{"Product Name": "Amber Character 1-0", "Add to Quantity": "4"}])
         with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
-             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 2.0)):
+             patch("lorcana_mcp.collection.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 2.0)):
             result = build_deck("Amber", mode="market", format="core", collection_csv=path)
         assert "Full deck cost" in result
         assert "collection_csv was ignored" in result

@@ -668,35 +668,6 @@ def _deck_counts(deck_text: str, cards: CardIndex) -> tuple[Counter, dict[str, s
     return counts, names, sum(qty for qty, _ in side)
 
 
-_STALE_HEADING = re.compile(r"\b(retired|archived|old|previous|superseded|budget|alt)\b", re.I)
-
-
-def read_deck_file(path: str) -> str:
-    """Pull a deck list out of a file such as a deck .md.
-
-    Deck notes often keep several lists (an official reference list, the
-    current import list, retired versions). Picks the first code block made
-    entirely of "4x Card Name" lines whose nearest heading mentions "import"
-    and isn't marked retired/archived/old/budget. Falls back to the first
-    such block of any heading, then to every list-shaped line in the file."""
-    text = open(path, encoding="utf-8").read()
-    line_re = re.compile(r"^\s*\d+\s*[xX]?\s+\S")
-    blocks = []
-    for m in re.finditer(r"```[^\n]*\n(.*?)```", text, re.S):
-        body = m.group(1)
-        if not body.strip() or not all(line_re.match(l) for l in body.strip().splitlines()):
-            continue
-        heads = re.findall(r"^#+\s*(.+)$", text[:m.start()], re.M)
-        blocks.append((heads[-1] if heads else "", body))
-    for head, body in blocks:
-        if "import" in head.lower() and not _STALE_HEADING.search(head):
-            return body
-    fresh = [b for h, b in blocks if not _STALE_HEADING.search(h)]
-    if fresh:
-        return fresh[0]
-    if blocks:
-        return blocks[0][1]
-    return "\n".join(l for l in text.splitlines() if line_re.match(l) and not l.lstrip().startswith("|"))
 
 
 def _guess_opponent_deck(revealed: Counter, inks: list[str]) -> tuple[str, str, int, int] | None:
