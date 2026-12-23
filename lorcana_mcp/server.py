@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
-from . import collection_diff
+from . import collection_diff, game_history, meta_ranking
 from .api import (
     match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
     fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
@@ -37,7 +37,6 @@ from .sealed import (
     build_sealed_deck as _build_sealed_deck, card_colors_label as sealed_colors_label,
     _color_subset_ok as _sealed_subset,
 )
-from . import meta_ranking
 from .meta import format_meta_snapshot
 from .names import name_key
 from .update_check import startup_stderr_notice, get_meta_notice
@@ -2251,7 +2250,7 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
 
 # Self-contained feature modules. Each has a register(mcp) that adds its tools
 # and never imports server.py. See docs/features/README.md.
-FEATURES: tuple = (collection_diff, meta_ranking)
+FEATURES: tuple = (collection_diff, meta_ranking, game_history)
 
 for _feature in FEATURES:
     _feature.register(mcp)

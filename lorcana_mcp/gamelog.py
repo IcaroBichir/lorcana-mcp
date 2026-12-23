@@ -218,6 +218,7 @@ class TurnRec:
     banished_mine: list[tuple[str, str]] = field(default_factory=list)    # side's own losses (card, cause)
     banished_theirs: list[tuple[str, str]] = field(default_factory=list)  # kills of the other side
     lore_after: dict = field(default_factory=dict)
+    lore_moves: list[tuple[str, int, int]] = field(default_factory=list)  # (side, from, to) as logged
     ink_after: int = 0
     hand_after: Counter | None = None
     drew: int = 0
@@ -535,6 +536,7 @@ class GameLog:
             s.quest_log.append((self.cur.number if self.cur else 0, side, card, gain))
             if self.cur:
                 self.cur.quests.append((card, gain))
+                self.cur.lore_moves.append((side, int(m2.group(4)), int(m2.group(5))))
             return
 
         if m2 := re.match(r"^(You|Opponent) challenged (.+?) with (.+?) \| (.+)$", line):
@@ -638,6 +640,8 @@ class GameLog:
                     side = matches[0]
             if side:
                 self._lore_set(side, b)
+                if self.cur:
+                    self.cur.lore_moves.append((side, a, b))
             return
 
         # Known noise
@@ -652,6 +656,18 @@ class GameLog:
 
 
 # ── Analysis ───────────────────────────────────────────────────────────────────
+
+@dataclass
+class Tip:
+    """One tip: what the log shows, and the general advice that follows from it."""
+    kind: str
+    fact: str
+    advice: str
+
+    @property
+    def text(self) -> str:
+        return f"{self.fact} {self.advice}"
+
 
 def _deck_counts(deck_text: str, cards: CardIndex) -> tuple[Counter, dict[str, str], int]:
     """Copies per main-deck card by name_key, each key's name as written, and
@@ -721,10 +737,11 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                      card_index: dict | None = None, player: str = "") -> dict:
     """Parse a duels.ink log and compute stats + tips.
 
-    Returns plain data (the replayed `state`, `turns`, counts, tips) that
+    Returns plain data (the replayed `state`, `turns`, counts, `tips`) that
     format_game_review renders, or {"error": message} if the log can't be
-    reviewed. `player` says which side is the user ("1", "2" or the name) in a
-    log that names both players; it's ignored when the log says "You".
+    reviewed. `tip_parts` is `tips` with each one's fact and advice apart.
+    `player` says which side is the user ("1", "2" or the name) in a log that
+    names both players; it's ignored when the log says "You".
     """
     cards = card_index if card_index is not None else default_card_index()
     if not isinstance(cards, CardIndex):
@@ -758,7 +775,7 @@ def analyze_game_log(log_text: str, deck_text: str = "",
 
     you_turns = [t for t in s.turns if t.side == YOU]
     opp_turns = [t for t in s.turns if t.side == OPP]
-    tips: list[str] = []
+    tips: list[Tip] = []
     moments: list[str] = []
 
     def cost(n):
@@ -785,23 +802,26 @@ def analyze_game_log(log_text: str, deck_text: str = "",
         names = ", ".join(f"{c} ({n})" for c, n in effect_kills.most_common(3))
         victims = [b["card"] for b in your_deaths if b["cause"] in effect_kills]
         low = sorted({v for v in victims if ((cards.get(v) or {}).get("willpower") or 9) <= 2})
-        tips.append(
+        tips.append(Tip(
+            "sweepers",
             f"**Played into their damage removal.** {sum(effect_kills.values())} of your characters died to "
             f"damage actions: {names}."
-            + (f" Low-willpower bodies ({', '.join(low[:4])}) were the targets." if low else "")
-            + " Against this deck, lead with higher-willpower characters and don't put two "
-              "small ones down the turn before they have ink for a sweeper."
-        )
+            + (f" Low-willpower bodies ({', '.join(low[:4])}) were the targets." if low else ""),
+            "Against this deck, lead with higher-willpower characters and don't put two "
+            "small ones down the turn before they have ink for a sweeper.",
+        ))
     collapse = [t for t in opp_turns
                 if sum(1 for b in s.banish_log if b["turn"] == t.number and b["owner"] == YOU
                        and b["kind"] == "challenge") >= 3]
     if collapse:
         t = collapse[0]
-        tips.append(
+        tips.append(Tip(
+            "collapse",
             f"**Board collapsed to challenges on turn {t.number}.** The opponent challenged and banished "
-            f"{len(t.banished_theirs)} of your characters in one turn. Their ready attackers outnumbered "
-            "your questers' willpower. Keep a Bodyguard up, or exert fewer characters the turn before."
-        )
+            f"{len(t.banished_theirs)} of your characters in one turn.",
+            "Their ready attackers outnumbered "
+            "your questers' willpower. Keep a Bodyguard up, or exert fewer characters the turn before.",
+        ))
 
     # 2. Quested, then challenged and banished on the very next opponent turn.
     quest_then_lost = []
@@ -821,11 +841,12 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                 quest_then_lost.append((t.number, card, gain, hit[1]))
     if quest_then_lost:
         ex = "; ".join(f"T{n} {c} (+{g} lore → killed by {k})" for n, c, g, k in quest_then_lost[:4])
-        tips.append(
-            f"**Quested into a challenge {len(quest_then_lost)}×.** {ex}. Questing exerts the "
-            "character, and exerted characters can be challenged. That's fine when the lore is "
-            "worth the card, but count the opponent's ready attackers first, or keep a Bodyguard up."
-        )
+        tips.append(Tip(
+            "quest_into_challenge",
+            f"**Quested into a challenge {len(quest_then_lost)}×.** {ex}.",
+            "Questing exerts the character, and exerted characters can be challenged. That's fine when the lore is "
+            "worth the card, but count the opponent's ready attackers first, or keep a Bodyguard up.",
+        ))
 
     # 3. Opponent questers: never removed, or removed late.
     opp_q = s.quest_lore_by_card[OPP]
@@ -845,12 +866,16 @@ def analyze_game_log(log_text: str, deck_text: str = "",
             before = sum(g for tn, sd, cc, g in s.quest_log if sd == OPP and cc == c and (rt is None or tn < rt))
             if before >= 4:
                 if rt:
-                    tips.append(f"**{c} quested for {before} lore before you removed it (turn {rt}).** "
-                                "Answer the opponent's best repeat quester the first turn you can, even "
-                                "at the cost of a weaker play of your own.")
+                    tips.append(Tip(
+                        "quester_removed_late",
+                        f"**{c} quested for {before} lore before you removed it (turn {rt}).**",
+                        "Answer the opponent's best repeat quester the first turn you can, even "
+                        "at the cost of a weaker play of your own."))
                 else:
-                    tips.append(f"**{c} quested for {before} lore and was never removed.** Point removal "
-                                "or your best challenge at it before trading with smaller bodies.")
+                    tips.append(Tip(
+                        "quester_never_removed",
+                        f"**{c} quested for {before} lore and was never removed.**",
+                        "Point removal or your best challenge at it before trading with smaller bodies."))
                 break
 
     # 4/5. Ink: missed drops and unspent ink.
@@ -874,14 +899,16 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                 floated.append((t.number, unspent, t.ink_after, fits[:3]))
     if missed:
         ex = "; ".join(f"T{n} (stuck on {ink}, could ink {', '.join(sorted(c)[:2])})" for n, ink, c in missed[:4])
-        tips.append(f"**Missed ink drops {len(missed)}×.** {ex}. On each of those turns you were under 5 ink or still held a card you "
-                    "couldn't afford yet. Ink a duplicate or a card that's dead in this matchup.")
+        tips.append(Tip("missed_ink", f"**Missed ink drops {len(missed)}×.** {ex}.",
+                        "On each of those turns you were under 5 ink or still held a card you "
+                        "couldn't afford yet. Ink a duplicate or a card that's dead in this matchup."))
     if floated:
         ex = "; ".join(f"T{n}: {u} of {a} ink unused, holding {', '.join(f'{c} ({cost(c)})' for c in fits)}"
                        for n, u, a, fits in floated[:4])
-        tips.append(f"**Unspent ink {len(floated)}×.** {ex}. Ink that isn't spent is gone at the end "
-                    "of the turn; check whether one of those cards could have come down. (This counts "
-                    "card costs only; activated abilities and ink drops aren't itemised in the log.)")
+        tips.append(Tip("unspent_ink", f"**Unspent ink {len(floated)}×.** {ex}.",
+                        "Ink that isn't spent is gone at the end "
+                        "of the turn; check whether one of those cards could have come down. (This counts "
+                        "card costs only; activated abilities and ink drops aren't itemised in the log.)"))
 
     # 6. Inked a lone copy while holding a duplicate inkable card.
     bad_ink = []
@@ -896,16 +923,17 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                 bad_ink.append((t.number, card, dupes[0]))
     if bad_ink:
         ex = "; ".join(f"T{n} inked {c} while holding 2+ {d}" for n, c, d in bad_ink[:3])
-        tips.append(f"**Ink choice.** {ex}. Inking a duplicate keeps more different options in hand.")
+        tips.append(Tip("ink_choice", f"**Ink choice.** {ex}.",
+                        "Inking a duplicate keeps more different options in hand."))
 
     # 7. Your challenges.
     your_ch = [c for t in s.turns for c in t.challenges if c["side"] == YOU]
     opp_ch = [c for t in s.turns for c in t.challenges if c["side"] == OPP]
     bad = [c for c in your_ch if c["attacker_died"] and not c["defender_died"]]
     if bad:
-        tips.append("**Losing challenges:** " + "; ".join(
-            f"{c['attacker']} died attacking {c['defender']} without banishing it" for c in bad[:3]) +
-            ". Only challenge when you banish the target or the trade is clearly up for you.")
+        tips.append(Tip("losing_challenges", "**Losing challenges:** " + "; ".join(
+            f"{c['attacker']} died attacking {c['defender']} without banishing it" for c in bad[:3]) + ".",
+            "Only challenge when you banish the target or the trade is clearly up for you."))
 
     # 8. Lore tempo.
     q_you = sum(len(t.quests) for t in you_turns)
@@ -914,8 +942,8 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     # 9. Curve: first character / first play.
     first_play = next((i + 1 for i, t in enumerate(you_turns) if t.played), None)
     if first_play and first_play >= 3:
-        tips.append(f"**Slow start.** Your first card came down on your turn {first_play}. "
-                    "If this keeps happening, mulligan harder for 1–2 drops.")
+        tips.append(Tip("slow_start", f"**Slow start.** Your first card came down on your turn {first_play}.",
+                        "If this keeps happening, mulligan harder for 1–2 drops."))
 
     # 10. Deck comparison.
     deck_notes: list[str] = []
@@ -935,9 +963,9 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                      if 0 < deck[name_key(c)] <= 2 and ctype(c) == "Character"
                      and (cost(c) or 0) >= 4]
         if inked_key:
-            tips.append("**Inked low-count payoffs:** " + "; ".join(
-                f"T{n} {c} (only {deck[name_key(c)]} in the deck)" for n, c in inked_key[:3]) +
-                ". With 1–2 copies, every inked copy is a big share of that plan.")
+            tips.append(Tip("inked_payoffs", "**Inked low-count payoffs:** " + "; ".join(
+                f"T{n} {c} (only {deck[name_key(c)]} in the deck)" for n, c in inked_key[:3]) + ".",
+                "With 1–2 copies, every inked copy is a big share of that plan."))
 
     opp_colors = Counter()
     for n, k in s.seen_opp.items():
@@ -951,7 +979,8 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     return {
         "state": s,
         "turns": s.turns,
-        "tips": tips,
+        "tips": [t.text for t in tips],
+        "tip_parts": tips,
         "moments": moments,
         "deck_notes": deck_notes,
         "deck_given": bool(deck_text.strip()),

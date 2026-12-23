@@ -393,6 +393,17 @@ def test_no_missed_ink_tip_on_the_winning_turn(open_r):
     assert "T9 " in t and "T13" not in t
 
 
+def test_tips_come_whole_and_in_parts(open_r):
+    assert open_r["tips"] == [f"{t.fact} {t.advice}" for t in open_r["tip_parts"]]
+    quested = next(t for t in open_r["tip_parts"] if t.kind == "quest_into_challenge")
+    assert quested.fact.endswith("(+3 lore → killed by Angel - Experiment 624).")
+    assert quested.advice.startswith("Questing exerts the character,")
+
+
+def test_lore_moves_keep_the_logged_scores(open_r):
+    assert turn(open_r, 9).lore_moves == [(YOU, 11, 14)]
+
+
 class TestPlayerNames:
     @pytest.fixture
     def named_log(self):
