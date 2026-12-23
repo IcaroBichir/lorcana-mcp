@@ -1109,3 +1109,10 @@ def test_collection_build_respects_printed_copy_limit(csv_file):
          patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
         result = build_deck("Amber", mode="collection", collection_csv=path)
     assert "2x Glass Slipper" in result
+
+
+def test_the_alone_matches_no_coconut_card():
+    from lorcana_mcp.api import resolve_coconut_card
+    pool = [_coconut_card("The Black Cauldron", "", "Amber", "The Black Cauldron")]
+    assert resolve_coconut_card("the", pool) is None
+    assert resolve_coconut_card("the black cauldron", pool) is pool[0]

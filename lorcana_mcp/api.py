@@ -588,15 +588,16 @@ def resolve_coconut_card(query: str, coconut_cards: list[dict]) -> dict | None:
     The pool is small, so a token-overlap score is enough here — no need for
     the typo-tolerant substring machinery `score_candidates` uses for the much
     larger main card pool. Returns the best-scoring card, or None if the
-    query shares no tokens with any Coconut card's name/subtitle.
+    query shares no tokens with any Coconut card's name/subtitle ("the"
+    doesn't count).
     """
-    query_tokens = set(name_key(query).split())
+    query_tokens = set(name_key(query).split()) - {"the"}
     if not query_tokens:
         return None
     best = None
     best_score = 0.0
     for c in coconut_cards:
-        card_tokens = set(name_key(f"{c.get('name', '')} {c.get('subtitle', '')}").split())
+        card_tokens = set(name_key(f"{c.get('name', '')} {c.get('subtitle', '')}").split()) - {"the"}
         overlap = query_tokens & card_tokens
         if not overlap:
             continue

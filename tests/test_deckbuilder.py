@@ -767,10 +767,11 @@ def test_backfill_never_exceeds_the_copy_cap_and_reaches_60():
 
 
 class TestCoconutTagTable:
-    def test_every_tag_key_matches_a_pool_card(self):
+    def test_tag_table_lists_exactly_the_pool(self):
+        # Untagged cards are listed too, with [], so a new card can't be missed.
         path = Path(__file__).parent / "fixtures" / "coconut_pool_names.json"
         keys = {name_key(n) for n in json.loads(path.read_text(encoding="utf-8"))}
-        assert {name_key(n) for n in _COCONUT_SYNERGY_TAGS} <= keys
+        assert {name_key(n) for n in _COCONUT_SYNERGY_TAGS} == keys
 
     @pytest.mark.parametrize("coconut, card", [
         ("Poca\xadhontas", _card("Questor", 3, "Character", ["Amber"], lore=2)),
