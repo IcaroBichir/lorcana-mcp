@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from lorcana_mcp import update_check
+from lorcana_mcp import cache, update_check
 
 
 @pytest.fixture(autouse=True)
@@ -16,3 +16,17 @@ def _no_update_check(monkeypatch):
     `test_update_check.py` opts back in explicitly where it needs to.
     """
     monkeypatch.setenv(update_check.OPT_OUT_ENV, "1")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_downloads(tmp_path_factory, monkeypatch):
+    """No test may read or write the user's own cache, or use the network."""
+    folder = tmp_path_factory.mktemp("cache")
+    monkeypatch.setattr(cache, "_CACHE_DIR", folder)
+    monkeypatch.setattr(cache, "_CACHE_FILE", folder / "card_data.json")
+    monkeypatch.setattr(cache, "_memory", {})
+
+    def no_network(request, *args, **kwargs):
+        raise AssertionError(f"test tried to download {getattr(request, 'full_url', request)}")
+
+    monkeypatch.setattr("urllib.request.urlopen", no_network)

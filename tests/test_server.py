@@ -117,6 +117,7 @@ def _patch_lp(**extra):
     from unittest.mock import patch
     patchers = [
         patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_LP_CARDS),
+        patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_LP_CARDS),
         patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]),
         patch("lorcana_mcp.server.load_price_book", return_value=_lp_price_book(extra.get("prices", {}))),
     ]

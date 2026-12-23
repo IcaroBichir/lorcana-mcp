@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -24,7 +25,12 @@ def opted_in(monkeypatch, tmp_path):
 
     _fake_fetch.result = None
     monkeypatch.setattr(uc, "_fetch_latest_from_pypi", _fake_fetch)
-    return _fake_fetch, calls
+    yield _fake_fetch, calls
+    # Let the background thread finish while the patches still hold, or it
+    # writes to the user's real update_check.json.
+    for thread in threading.enumerate():
+        if thread.name == "lorcana-mcp-update-check":
+            thread.join(timeout=5)
 
 
 def _write_cache(uc_mod, latest, *, age=0.0):
