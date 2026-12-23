@@ -301,3 +301,9 @@ class TestUndo:
                    "Opponent took back their action (free undo)")
         assert [t.number for t in r["turns"]] == [1, 2]
         assert r["state"].ink[YOU] == 1
+
+
+def test_quest_into_challenge_counts_each_lost_copy_once(open_r):
+    t = tip(open_r, "Quested into a challenge")
+    assert t.startswith("**Quested into a challenge 2×.**")
+    assert t.count("T7 Lilo & Stitch") == t.count("T11 Lilo & Stitch") == 1

@@ -634,11 +634,14 @@ def analyze_game_log(log_text: str, deck_text: str = "",
         nxt = s.turns[i + 1] if i + 1 < len(s.turns) else None
         if not nxt or nxt.side != OPP:
             continue
-        killed_by_challenge = {ch["defender"]: ch["attacker"] for ch in nxt.challenges
-                               if ch["side"] == OPP and ch["defender_died"]}
+        # One entry per copy lost: several copies can quest and only one die.
+        lost = [(ch["defender"], ch["attacker"]) for ch in nxt.challenges
+                if ch["side"] == OPP and ch["defender_died"]]
         for card, gain in t.quests:
-            if card in killed_by_challenge:
-                quest_then_lost.append((t.number, card, gain, killed_by_challenge[card]))
+            hit = next((x for x in lost if x[0] == card), None)
+            if hit:
+                lost.remove(hit)
+                quest_then_lost.append((t.number, card, gain, hit[1]))
     if quest_then_lost:
         ex = "; ".join(f"T{n} {c} (+{g} lore → killed by {k})" for n, c, g, k in quest_then_lost[:4])
         tips.append(
