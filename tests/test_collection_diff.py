@@ -360,3 +360,17 @@ def test_a_watchlist_too_long_to_be_a_file_name_is_read_as_names(monkeypatch):
         raise OSError(36, "File name too long")
     monkeypatch.setattr("pathlib.Path.is_file", too_long)
     assert cd.read_watchlist("Elsa - Snow Queen") == ["Elsa - Snow Queen"]
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-2"])
+def test_an_impossible_saved_price_is_treated_as_missing(tmp_path, monkeypatch, bad):
+    def fail():
+        raise OSError("offline")
+    monkeypatch.setattr(cd, "fetch_price_table", fail)
+    monkeypatch.setattr("lorcana_mcp.collection.load_price_book", lambda cards: fail())
+    deck = tmp_path / "deck.txt"
+    deck.write_text("2x Elsa - Snow Queen\n")
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "4")],
+                      [_row("Elsa - Snow Queen", 1, price=bad)], deck_paths=[str(deck)])
+    assert [g.price for g in result["gains"]] == [None]
+    assert [e["unit_price"] for e in result["decks"][0]["missing"]] == [None]

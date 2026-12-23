@@ -7,6 +7,7 @@ swap, not as a new card. Several rows for one printing are added up.
 from __future__ import annotations
 
 import csv
+import math
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -161,11 +162,16 @@ def bad_quantities(path: str, rows: list[dict]) -> list[str]:
             for line, row in enumerate(rows, 2) if _quantity(row) is None]
 
 
+def _usable(price: float) -> bool:
+    return math.isfinite(price) and price >= 0
+
+
 def _price(row: dict) -> float | None:
     try:
-        return float(_cell(row, "TCG Market Price"))
+        price = float(_cell(row, "TCG Market Price"))
     except ValueError:
         return None
+    return price if _usable(price) else None
 
 
 def _holding(row: dict) -> Holding:
@@ -258,7 +264,7 @@ def _saved_prices(rows: list[dict]) -> dict[str, Printing]:
     for row in rows:
         saved = saved_printing(row)
         key = card_key(row.get("Product Name") or "")
-        if saved and (key not in prices or saved.price < prices[key].price):
+        if saved and _usable(saved.price) and (key not in prices or saved.price < prices[key].price):
             prices[key] = saved
     return prices
 
