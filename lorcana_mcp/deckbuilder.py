@@ -601,10 +601,10 @@ def allocate_deck(
 ) -> list[tuple[dict, int]]:
     """Greedily fill each cost bucket toward its target with the highest-
     scoring cards, respecting `max_copies_fn` (default: always up to 4) and
-    soft type caps. A backfill pass (ignoring bucket targets, still
-    respecting copy/type caps) tries to reach `total` from whatever pool
-    remains, so a shortfall reflects a genuine ceiling on the pool — never
-    padding with irrelevant fillers to fake a full 60.
+    soft type caps. A backfill pass (ignoring bucket targets and type caps,
+    still respecting copy caps) then adds cards, or more copies of cards
+    already picked, so a shortfall only happens when every card in the pool
+    is at its copy cap.
 
     `synergy_bonus` (from `compute_shift_synergy`, keyed by fullName) is
     added directly into the ranking score. This matters in two ways: it
@@ -622,9 +622,10 @@ def allocate_deck(
     sufficient there.
 
     `per_card_max` is the most copies of one card a single take can add —
-    the Constructed 4-copy rule by default. Sealed has no copy limit, so
-    `sealed.build_sealed_deck` raises it and lets `max_copies_fn` (the
-    opened quantity) be the only cap.
+    the Constructed 4-copy rule by default. `max_copies_fn` is the cap on a
+    card's total copies. Sealed has no copy limit, so
+    `sealed.build_sealed_deck` raises `per_card_max` and lets `max_copies_fn`
+    (the opened quantity) be the only cap.
     """
     if targets is None:
         targets = curve_targets()
@@ -644,17 +645,17 @@ def allocate_deck(
         if isinstance(cost, int):
             by_bucket[_cost_bracket(cost)].append(card)
 
-    picks: list[tuple[dict, int]] = []
-    used_names: set[str] = set()
+    taken: dict[str, tuple[dict, int]] = {}
     type_counts: dict[str, int] = {}
     grand_total = 0
 
     def try_take(card: dict, want: int, enforce_type_cap: bool) -> int:
         nonlocal grand_total
         name = card.get("fullName", "")
-        if not name or name in used_names or want <= 0:
+        if not name or want <= 0:
             return 0
-        cap = min(want, max(0, max_copies_fn(card)))
+        have = taken[name][1] if name in taken else 0
+        cap = min(want, max_copies_fn(card) - have)
         if cap <= 0:
             return 0
         ctype = card.get("type")
@@ -664,8 +665,7 @@ def allocate_deck(
                 cap = min(cap, max(0, type_cap - type_counts.get(ctype, 0)))
             if cap <= 0:
                 return 0
-        picks.append((card, cap))
-        used_names.add(name)
+        taken[name] = (card, have + cap)
         type_counts[ctype] = type_counts.get(ctype, 0) + cap
         grand_total += cap
         return cap
@@ -693,6 +693,7 @@ def allocate_deck(
                 break
             try_take(card, min(per_card_max, total - grand_total), enforce_type_cap=False)
 
+    picks = list(taken.values())
     if synergy_info:
         picks = _enforce_all_relation_synergies(picks, ranked, max_copies_fn, synergy_info)
 

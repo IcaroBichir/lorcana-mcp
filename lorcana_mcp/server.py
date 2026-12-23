@@ -1838,8 +1838,9 @@ def build_deck(
         else:
             lines.append(
                 f"Built {total_cards}/60 cards — no more legal, owned {colors_display} cards "
-                f"available for {fmt_label}. Buy more copies of cards above, or other legal "
-                "cards, to reach 60."
+                f"available for {fmt_label}. Buy "
+                + ("other legal cards" if fmt == "coconut" else "more copies of cards above, or other legal cards,")
+                + " to reach 60."
             )
         lines.append("")
 
@@ -2031,7 +2032,7 @@ def build_sealed_deck(pool: str, ink_colors: str = "", set_name: str = "Hyperia 
 
     if total < SEALED_DECK_SIZE:
         lines.append(
-            f"**SHORT: only {total} cards available — the pool is under {SEALED_DECK_SIZE}. "
+            f"**SHORT: only {total} playable cards in the recognized pool, under {SEALED_DECK_SIZE}. "
             "Check the ambiguous/unrecognized lines below.**\n"
         )
 

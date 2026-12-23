@@ -1,6 +1,8 @@
 """Tests for deckbuilder.py — deck-list synthesis (pure logic, no network)."""
 from __future__ import annotations
 
+import random
+
 from lorcana_mcp.deckbuilder import (
     rotation_safe_set_codes,
     preview_set_codes,
@@ -728,3 +730,18 @@ class TestEnsureCoconutAssociatedCard:
         picks = [(weak, 1)]
         result = ensure_coconut_associated_card(picks, [weak], "", max_copies_fn=lambda c: 4)
         assert result == picks
+
+
+def test_backfill_never_exceeds_the_copy_cap_and_reaches_60():
+    rng = random.Random(0)
+    for _ in range(200):
+        pool = [
+            _card(f"Fake {i}", rng.randint(1, 8),
+                  rng.choice(["Character", "Action", "Item", "Location"]), ["Amber"])
+            for i in range(rng.randint(1, 30))
+        ]
+        caps = {c["fullName"]: rng.randint(0, 4) for c in pool}
+        picks = allocate_deck(pool, max_copies_fn=lambda c: caps[c["fullName"]])
+        assert len({c["fullName"] for c, _ in picks}) == len(picks)
+        assert all(q <= caps[c["fullName"]] for c, q in picks)
+        assert sum(q for _, q in picks) == min(60, sum(caps.values()))

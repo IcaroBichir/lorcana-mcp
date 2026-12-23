@@ -165,31 +165,40 @@ def rank_ink_pairs(pool: list[tuple[dict, int]], deck_size: int = SEALED_DECK_SI
 
 
 def _choose_splashes(pool: list[tuple[dict, int]], core: set[str], deck_size: int) -> list[str]:
-    """Add the fewest extra inks needed to reach `deck_size` playable copies,
-    each time picking the ink whose best cards add the most score for the
+    """Add extra inks until `deck_size` copies are playable, each time picking
+    the ink (or pair of inks) whose best cards add the most score for the
     slots still open."""
     colors = set(core)
     splashes: list[str] = []
-    while len(_copy_scores(pool, colors)) < deck_size:
-        need = deck_size - len(_copy_scores(pool, colors))
-        best_color, best_gain = None, 0.0
-        for c in INK_COLORS:
-            if c in colors:
-                continue
+    while (need := deck_size - len(_copy_scores(pool, colors))) > 0:
+        extra = _best_splash(pool, colors, need)
+        if not extra:
+            break  # every playable card is already in reach
+        colors.update(extra)
+        splashes.extend(extra)
+    return splashes
+
+
+def _best_splash(pool: list[tuple[dict, int]], colors: set[str], need: int) -> tuple[str, ...]:
+    """The inks to add next: one ink if any single ink unlocks cards, else a
+    pair (a dual-ink card can need two new inks at once). () if nothing does."""
+    missing = [c for c in INK_COLORS if c not in colors]
+    for size in (1, 2):
+        best: tuple[str, ...] = ()
+        best_gain = 0.0
+        for extra in combinations(missing, size):
             gained = [
                 score_card(card)
                 for card, qty in pool
-                if _color_subset_ok(card, colors | {c}) and not _color_subset_ok(card, colors)
+                if _color_subset_ok(card, colors | set(extra)) and not _color_subset_ok(card, colors)
                 for _ in range(qty)
             ]
             gain = sum(sorted(gained, reverse=True)[:need])
-            if gained and (best_color is None or gain > best_gain):
-                best_color, best_gain = c, gain
-        if best_color is None:
-            break  # the whole pool is smaller than deck_size
-        colors.add(best_color)
-        splashes.append(best_color)
-    return splashes
+            if gained and (not best or gain > best_gain):
+                best, best_gain = extra, gain
+        if best:
+            return best
+    return ()
 
 
 def build_sealed_deck(
