@@ -470,15 +470,16 @@ def _deck_lines(deck: dict) -> list[str]:
     lines = ["", f"### {Path(deck['path']).name}", ""]
     if "error" in deck:
         return lines + [deck["error"]]
-    lines.append(f"You had {deck['had']} of {deck['needed']} cards, now {deck['have']}.")
+    if deck["needed"]:
+        lines.append(f"You had {deck['had']} of {deck['needed']} cards, now {deck['have']}.")
     if deck["filled"]:
         lines.append(f"- Filled by the new export: {_listed(deck['filled'])}")
     if deck["lost"]:
         lines.append(f"- No longer covered, copies left the collection: {_listed(deck['lost'])}")
-    if not deck["missing"]:
+    if deck["needed"] and not deck["missing"]:
         lines.append("- Nothing missing." if not deck["unresolved"]
                      else "- Nothing missing among the recognized cards.")
-    else:
+    elif deck["missing"]:
         lines.append(f"- Still missing {sum(e['missing'] for e in deck['missing'])}:")
         lines += _capped([f"  - {e['name']} ({e['owned']} of {e['needed']} owned) — "
                           f"{price_text(e)}" for e in deck["missing"]], indent="  ")

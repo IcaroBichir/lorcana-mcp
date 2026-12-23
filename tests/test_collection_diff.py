@@ -374,3 +374,13 @@ def test_an_impossible_saved_price_is_treated_as_missing(tmp_path, monkeypatch, 
                       [_row("Elsa - Snow Queen", 1, price=bad)], deck_paths=[str(deck)])
     assert [g.price for g in result["gains"]] == [None]
     assert [e["unit_price"] for e in result["decks"][0]["missing"]] == [None]
+
+
+def test_a_deck_with_no_recognized_line_only_lists_those_lines(tmp_path):
+    deck = tmp_path / "deck.txt"
+    deck.write_text("4x Not A Card\n")
+    text = cd.format_comparison(_compare(tmp_path, [_row("Elsa - Snow Queen", 1)],
+                                         [_row("Elsa - Snow Queen", 1)], deck_paths=[str(deck)]))
+    section = text.split("### deck.txt")[1]
+    assert "- Lines not recognized: 4 × Not A Card" in section
+    assert "0 of 0" not in section and "Nothing missing" not in section
