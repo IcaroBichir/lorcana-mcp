@@ -86,6 +86,61 @@ def split_log_lines(text: str, names: Iterable[str] = (), labels: Iterable[str] 
     return out
 
 
+# ── Who is who ─────────────────────────────────────────────────────────────────
+
+# A log copied by a player says "You"/"Opponent". A replay or a spectator's copy
+# uses names instead ("Player 1"/"Player 2", or whatever the players are called).
+# Everything below the split works on the "You"/"Opponent" wording, so named
+# logs are rewritten to it first.
+_TURN_OWNER = re.compile(r"--- Turn \d+ ---\s*(Your|[^\n]{1,40}?['’]s?) turn begins")
+_SETUP_OWNER = re.compile(r"(?:^|(?=Player \d+['’ ]))(Your|[^\n:]{1,40}?)(?:['’]s? starting hand: | mulliganed \d| starting hand: )",
+                          re.M)
+
+
+def player_labels(text: str) -> list[str]:
+    """What the log calls its players, first to act first. Normally two names;
+    fewer if the log is too short to tell."""
+    owners = _TURN_OWNER.findall(text)
+    if len(set(owners)) < 2:
+        owners += _SETUP_OWNER.findall(text)
+    labels = ("You" if o == "Your" else re.sub(r"['’]s?$", "", o.strip()) for o in owners)
+    return list(dict.fromkeys(labels))
+
+
+def _numbered(labels: list[str]) -> list[str]:
+    """The two players as 1 and 2: by the number in their name, otherwise by
+    who took the first turn."""
+    if labels[0] == "Player 2" or labels[-1] == "Player 1":
+        return labels[::-1]
+    return labels
+
+
+def _pick_player(labels: list[str], player: str) -> str | None:
+    """The label `player` means: "1", "2" or a name."""
+    want = player.strip().casefold()
+    if want in ("1", "2") and len(labels) == 2:
+        return _numbered(labels)[int(want) - 1]
+    return next((n for n in labels if want in (n.casefold(), n.casefold().removeprefix("player "))), None)
+
+
+def _reword(line: str, label: str, subject: str, possessive: str) -> str:
+    """Replace a player's name with You/Opponent where the log names a player.
+    Card names and card text ("You pay 1 less") stay as they are."""
+    name = re.escape(label)
+    line = re.sub(rf"^{name}['’]s? (?=turn begins|timer|starting hand)", f"{possessive} ", line)
+    line = re.sub(rf"^{name}(?= [a-z]|: \")(?! (?:dealt \d|was banished|returned to ))", subject, line)
+    line = re.sub(rf"(?<= grants ){name}(?= )", subject, line)
+    return re.sub(rf"(?<= returned to ){name}['’]s? hand$", f"{possessive.lower()} hand", line)
+
+
+def _as_you_and_opponent(lines: list[str], me: str, labels: list[str]) -> list[str]:
+    for label in labels:
+        words = ("You", "Your") if label == me else ("Opponent", "Opponent's")
+        if label != words[0]:
+            lines = [_reword(line, label, *words) for line in lines]
+    return lines
+
+
 # ── Card data ──────────────────────────────────────────────────────────────────
 
 class CardIndex(dict):
@@ -137,6 +192,7 @@ def split_card_list(s: str, known: CardIndex) -> list[str]:
 class TurnRec:
     number: int
     side: str
+    owner_known: bool = False    # False: the log didn't say whose turn it was
     inked: list[str] = field(default_factory=list)
     played: list[tuple[str, int]] = field(default_factory=list)   # (card, ink paid)
     sang: list[tuple[str, str]] = field(default_factory=list)     # (song, singer)
@@ -176,7 +232,11 @@ class State:
     hint: dict = field(default_factory=dict)        # card -> side, for the current challenge
     banish_log: list = field(default_factory=list)
     quest_log: list = field(default_factory=list)   # (turn, side, card, gain)
-    unparsed: int = 0
+    unparsed_lines: list[str] = field(default_factory=list)
+
+    @property
+    def unparsed(self) -> int:
+        return len(self.unparsed_lines)
 
 
 _TOP_ACTION = re.compile(
@@ -326,14 +386,15 @@ class GameLog:
         if m2 := re.match(r"^--- Turn (\d+) ---$", line):
             self._close_turn()
             self._undo_stack.clear()
-            s.turns.append(TurnRec(number=int(m2.group(1)), side=YOU))
+            # Players alternate; "X's turn begins" confirms it on the next line.
+            s.turns.append(TurnRec(number=int(m2.group(1)), side=_other(self.cur.side) if self.cur else YOU))
             s.dmg_source = {}
             return
         if m2 := re.match(r"^(Your|Opponent's) turn begins$", line):
             side = _SIDE[m2.group(1)]
             if self.cur is None:
                 s.turns.append(TurnRec(number=1, side=side))
-            self.cur.side = side
+            self.cur.side, self.cur.owner_known = side, True
             if s.first_player is None:
                 s.first_player = side
             return
@@ -467,7 +528,7 @@ class GameLog:
 
         if m2 := re.match(r"^(.+?) returned to (your|their|opponent's) hand$", line):
             card = m2.group(1)
-            side = YOU if m2.group(2) == "your" else OPP
+            side = {"your": YOU, "opponent's": OPP}.get(m2.group(2)) or self._owner_of(card, prefer=OPP) or OPP
             if s.board[side][card] > 0:
                 s.board[side][card] -= 1
             if side == YOU:
@@ -482,6 +543,8 @@ class GameLog:
             owner = self._owner_of(m2.group(1)) or (self.cur.side if self.cur else YOU)
             if owner == YOU:
                 s.hand[card] += 1
+            return
+        if re.match(r"^(You|Opponent) revealed .+ - left on ", line):
             return
         if m2 := re.match(r"^You revealed (.+?) ?\((.+)\) - put into hand$", line):
             s.hand[m2.group(1)] += 1
@@ -530,7 +593,7 @@ class GameLog:
             return
         if "'s " in line:
             return  # ability narration ("X's ABILITY deals 2 damage") — effects show up on their own lines
-        s.unparsed += 1
+        s.unparsed_lines.append(line)
 
 
 # ── Analysis ───────────────────────────────────────────────────────────────────
@@ -606,16 +669,61 @@ def _colors(card: dict | None) -> list[str]:
     return [c for c in col.split("-") if c]
 
 
+def _which_player_message(labels: list[str], player: str) -> str:
+    one, two = _numbered(labels)
+    wrong = f'"{player.strip()}" isn\'t a player in this log. ' if player.strip() else ""
+    return (f"{wrong}This log names the players {one} and {two} instead of \"You\". Which one were you? "
+            f'Run this again with player="1" for {one} or player="2" for {two} (the name works too).')
+
+
+def _reading_warnings(s: State, line_count: int) -> list[str]:
+    """What the replay couldn't make sense of. A few odd lines are normal."""
+    out = []
+    lost = [str(t.number) for t in s.turns if not t.owner_known]
+    if lost:
+        out.append(f"The log doesn't say whose turn it was on turn(s) {', '.join(lost[:8])}, so those are a guess.")
+    if s.unparsed >= 5 and s.unparsed > 0.1 * line_count:
+        examples = "; ".join(f'"{line[:80]}"' for line in s.unparsed_lines[:3])
+        out.append(f"{s.unparsed} of {line_count} lines weren't understood, so events are missing. Examples: {examples}.")
+    return out
+
+
 def analyze_game_log(log_text: str, deck_text: str = "",
-                     card_index: dict | None = None) -> dict:
-    """Parse a duels.ink log and compute stats + tips. Returns a dict that
-    format_game_review renders."""
+                     card_index: dict | None = None, player: str = "") -> dict:
+    """Parse a duels.ink log and compute stats + tips.
+
+    Returns plain data (the replayed `state`, `turns`, counts, tips) that
+    format_game_review renders, or {"error": message} if the log can't be
+    reviewed. `player` says which side is the user ("1", "2" or the name) in a
+    log that names both players; it's ignored when the log says "You".
+    """
     cards = card_index if card_index is not None else default_card_index()
     if not isinstance(cards, CardIndex):
         cards = CardIndex(cards)
-    lines = split_log_lines(log_text, names=cards)
+    labels = player_labels(log_text)
+    lines = split_log_lines(log_text, names=cards, labels=labels)
     if not any(l.startswith("--- Turn") for l in lines):
         return {"error": "This doesn't look like a duels.ink game log (no '--- Turn N ---' lines)."}
+    if not labels:
+        return {"error": "Couldn't tell who is playing: no \"X's turn begins\" line in this log. "
+                         "Paste the whole log as copied from duels.ink."}
+    if len(labels) > 2:
+        return {"error": f"This log has more than two players ({', '.join(labels)}). Only two-player games are supported."}
+    if "You" in labels:
+        me = "You"
+    elif "Opponent" in labels:
+        me = next((n for n in labels if n != "Opponent"), "You")
+    elif len(labels) == 1:
+        # Too short to show the other player's name.
+        me = _pick_player(labels, player) or ""
+        if not me:
+            return {"error": f"This log only names {labels[0]}, not \"You\". If that was you, run this again "
+                             f'with player="{labels[0]}". Otherwise paste the whole log.'}
+    else:
+        me = _pick_player(labels, player) or ""
+        if not me:
+            return {"error": _which_player_message(labels, player), "players": labels}
+    lines = _as_you_and_opponent(lines, me, labels)
     g = GameLog(lines, cards)
     s = g.run()
 
@@ -822,6 +930,7 @@ def analyze_game_log(log_text: str, deck_text: str = "",
         "you_colors": [c for c, _ in you_colors.most_common(2)],
         "opp_guess": _guess_opponent_deck(s.revealed_opp, [c for c, _ in opp_colors.most_common(2)]),
         "lines": len(lines),
+        "warnings": _reading_warnings(s, len(lines)),
     }
 
 
@@ -844,6 +953,7 @@ def format_game_review(r: dict) -> str:
     out = [f"# Game review — {result}",
            f"{len(s.turns)} turns ({sum(1 for t in s.turns if t.side == YOU)} yours), {play}. "
            f"Your inks: {_fmt_list(r['you_colors'])}. Opponent's inks: {_fmt_list(r['opp_colors'])}."]
+    out += [f"**Warning:** {w} Check the numbers below against the log." for w in r["warnings"]]
     if s.mulligan.get(YOU):
         m = s.mulligan[YOU]
         out.append(f"Mulligan: you put back {m['count']} ({_fmt_list(m['out'])}), drew {_fmt_list(m['in'])}. "

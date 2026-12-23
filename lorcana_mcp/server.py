@@ -2119,7 +2119,7 @@ def _duels_lookup_card(lj_card: dict) -> dict | None:
 
 
 @mcp.tool()
-def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
+def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player: str = "") -> str:
     """
     Review a finished (or conceded) duels.ink game from its pasted game log:
     what happened turn by turn, why the game was won or lost, and concrete
@@ -2128,11 +2128,16 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     How the player gets the log: in duels.ink, open the in-game log panel and
     copy all of it. Paste it as `log` exactly as copied. It works with one
     event per line or with everything run together on one line (some copies
-    lose the line breaks). "You" in the log is the player asking.
+    lose the line breaks). "You" in the log is the player asking. Some logs
+    name both players instead ("Player 1"/"Player 2", or their usernames).
+    Then pass `player`; without it the tool doesn't guess, it returns a
+    question naming both players. **Ask the user which one they were.**
 
     What it does: replays the log to track lore, ink, your hand (you see your
-    own draws), both boards and every banish with its cause. It undoes any
-    "free undo" steps first. Reports:
+    own draws), both boards and every banish with its cause. It rolls back
+    undone actions first, including undone quests the log doesn't mark. If
+    parts of the log can't be understood, the report starts with a warning;
+    pass it on. Reports:
       - result, turns, on the play/draw, mulligans;
       - a per-turn table of your ink, plays (ink paid vs. available), songs,
         quests and the lore race;
@@ -2146,7 +2151,7 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     Deck-specific tips need the player's deck. Pass it as `deck_list`
     ("4x Card Name" per line, the duels.ink import format) or `deck_path` (a
     file containing such a list, e.g. a deck .md with a duels.ink import
-    block; the last such block is used). **If neither is given and you don't
+    block; the first current import block is used). **If neither is given and you don't
     already know which deck the player was on, ask them which deck they
     played before (or after) calling this**, since the deck comparison flags
     inked low-count payoffs, key 3–4-ofs never seen, and log cards that
@@ -2161,6 +2166,10 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
         log: The full duels.ink game log text.
         deck_list: Optional deck list the player used ("4x Card Name" per line).
         deck_path: Optional path to a file containing the deck list.
+        player: Which side the user was, only for logs that name both players:
+                "1", "2" or the name. "1" and "2" mean Player 1 and Player 2;
+                with usernames, "1" is whoever took the first turn. Ignored
+                when the log says "You".
     """
     from .gamelog import analyze_game_log as _analyze_log, format_game_review, read_deck_file
     deck_text = deck_list
@@ -2170,7 +2179,7 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
         except OSError as e:
             return f"Couldn't read deck_path: {e}"
     try:
-        result = _analyze_log(log, deck_text)
+        result = _analyze_log(log, deck_text, player=player)
     except Exception as e:
         return f"Failed to analyze the log: {e}"
     return format_game_review(result)

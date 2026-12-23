@@ -15,7 +15,7 @@ import pytest
 
 import lorcana_mcp
 from lorcana_mcp.gamelog import (
-    OPP, YOU, analyze_game_log, format_game_review, read_deck_file,
+    OPP, YOU, analyze_game_log, format_game_review, player_labels, read_deck_file,
     split_card_list, split_log_lines,
 )
 
@@ -363,3 +363,81 @@ def test_quest_into_challenge_counts_each_lost_copy_once(open_r):
 def test_no_missed_ink_tip_on_the_winning_turn(open_r):
     t = tip(open_r, "Missed ink drops")
     assert "T9 " in t and "T13" not in t
+
+
+class TestPlayerNames:
+    @pytest.fixture
+    def named_log(self):
+        """The open-hands log as duels.ink wrote it, with "Player 1"/"Player 2"."""
+        return (FIX / "duels_log_open_hands_players.txt").read_text()
+
+    @pytest.fixture(params=["multi-line", "one line"])
+    def layout(self, request):
+        return (lambda t: t) if request.param == "multi-line" else (lambda t: t.replace("\n", ""))
+
+    def test_true_result(self, open_r):
+        s = open_r["state"]
+        assert (s.winner, s.lore, s.first_player) == (YOU, {YOU: 20, OPP: 6}, YOU)
+        assert len(s.turns) == 13
+        assert open_r["quests"] == (8, 2)
+        yours, theirs = open_r["challenges"]
+        assert sum(c["defender_died"] for c in yours) == 1
+        assert sum(c["defender_died"] for c in theirs) == 2
+        assert open_r["warnings"] == []
+
+    @pytest.mark.parametrize("player", ["1", "Player 1", "player 1"])
+    def test_named_log_gives_the_same_review(self, named_log, open_r, all_cards, layout, player):
+        r = analyze_game_log(layout(named_log), card_index=all_cards, player=player)
+        assert format_game_review(r) == format_game_review(open_r)
+
+    @pytest.mark.parametrize("names", [("Mary Ann", "Ann"), ("James", "xX_LeBron23X_Xx"), ("Stitch", "Lilo")])
+    def test_any_pair_of_names(self, named_log, open_r, all_cards, layout, names):
+        log = named_log.replace("Player 1", names[0]).replace("Player 2", names[1])
+        assert player_labels(layout(log)) == list(names)
+        r = analyze_game_log(layout(log), card_index=all_cards, player=names[0].lower())
+        assert format_game_review(r) == format_game_review(open_r)
+
+    def test_reviewing_the_other_side(self, named_log, all_cards):
+        r = analyze_game_log(named_log, card_index=all_cards, player="2")
+        s = r["state"]
+        assert (s.winner, s.lore, s.first_player) == (OPP, {YOU: 6, OPP: 20}, OPP)
+        assert format_game_review(r).startswith("# Game review — **Loss 6–20**")
+
+    @pytest.mark.parametrize("player", ["", "3", "Bob"])
+    def test_asks_which_player_instead_of_guessing(self, named_log, all_cards, player):
+        out = format_game_review(analyze_game_log(named_log, card_index=all_cards, player=player))
+        assert "Which one were you?" in out and "Tips" not in out
+        assert 'player="1" for Player 1 or player="2" for Player 2' in out
+
+    def test_numbers_follow_the_names_not_the_turn_order(self, named_log, all_cards):
+        log = named_log.replace("Player 1", "X").replace("Player 2", "Player 1").replace("X", "Player 2")
+        r = analyze_game_log(log, card_index=all_cards, player="2")
+        assert r["state"].winner == YOU
+
+    def test_only_the_opponent_is_named(self, open_log, open_r, all_cards):
+        log = open_log.replace("Opponent", "Player 2")
+        assert format_game_review(analyze_game_log(log, card_index=all_cards)) == format_game_review(open_r)
+
+    def test_player_is_ignored_when_the_log_says_you(self, open_log, open_r, all_cards):
+        r = analyze_game_log(open_log, card_index=all_cards, player="2")
+        assert format_game_review(r) == format_game_review(open_r)
+
+    def test_warns_about_unknown_turn_owner(self, open_log, all_cards):
+        log = open_log.replace("--- Turn 6 ---\nOpponent's turn begins", "--- Turn 6 ---")
+        r = analyze_game_log(log, card_index=all_cards)
+        assert "whose turn it was on turn(s) 6" in format_game_review(r)
+
+    def test_warns_when_many_lines_are_not_understood(self, open_log, all_cards):
+        log = open_log.replace("Draw step", "Draw step\nMystery event\nMystery event\nMystery event")
+        assert "lines weren't understood" in format_game_review(analyze_game_log(log, card_index=all_cards))
+
+    def test_no_turn_owner_at_all_is_an_error(self, all_cards):
+        assert "Couldn't tell who is playing" in analyze_game_log("--- Turn 1 ---\nfoo", card_index=all_cards)["error"]
+
+
+def test_tool_asks_for_the_player_and_takes_it(all_cards, monkeypatch):
+    from lorcana_mcp import gamelog, server
+    monkeypatch.setattr(gamelog, "default_card_index", lambda: all_cards)
+    log = (FIX / "duels_log_open_hands_players.txt").read_text()
+    assert "Which one were you?" in server.analyze_game_log(log)
+    assert "**Win 20–6**" in server.analyze_game_log(log, player="1")
