@@ -36,6 +36,7 @@ from .sealed import (
     build_sealed_deck as _build_sealed_deck, card_colors_label as sealed_colors_label,
     _color_subset_ok as _sealed_subset,
 )
+from . import meta_ranking
 from .meta import format_meta_snapshot
 from .names import name_key
 from .update_check import startup_stderr_notice, get_meta_notice
@@ -2249,7 +2250,7 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
 
 # Self-contained feature modules. Each has a register(mcp) that adds its tools
 # and never imports server.py. See docs/features/README.md.
-FEATURES: tuple = ()
+FEATURES: tuple = (meta_ranking,)
 
 for _feature in FEATURES:
     _feature.register(mcp)
