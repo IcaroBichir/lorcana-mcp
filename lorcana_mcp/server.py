@@ -24,6 +24,7 @@ from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .pricing import (
     load_price_book, outage_notes, price_notes, printing_lines,
 )
+from . import draw_odds
 from .deck import analyze_deck as _analyze_deck, what_am_i_missing as _what_am_i_missing
 from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
@@ -2249,7 +2250,7 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
 
 # Self-contained feature modules. Each has a register(mcp) that adds its tools
 # and never imports server.py. See docs/features/README.md.
-FEATURES: tuple = ()
+FEATURES: tuple = (draw_odds,)
 
 for _feature in FEATURES:
     _feature.register(mcp)
