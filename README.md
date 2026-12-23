@@ -230,7 +230,7 @@ Useful after a new set releases or if a card's data looks wrong. Compares every 
 
 Accepts `4x Card Name`, `4 Card Name`, `4× Card Name` or `Card Name x4`; quantity defaults to 1 if omitted. Lines starting with `#` or `//` and section headers such as `Characters (24)` are skipped.
 
-Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, copy limits, at most 2 ink colors, ban list, and whether every card is Core-legal today, naming the ones that aren't), and any card names that weren't recognized, with suggestions.
+Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, copy limits, at most 2 ink colors, ban list, and whether every card is Core-legal today, naming the ones that aren't), and any card names that weren't recognized, with suggestions. Unrecognized cards aren't counted, and until they're fixed a check shows `?` instead of `✓`.
 
 ### Review a duels.ink game
 

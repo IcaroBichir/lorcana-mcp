@@ -15,17 +15,36 @@ from .names import name_key
 _QTY_FIRST_RE = re.compile(r"^(\d+)(?:[xX×]\s*|\s+[xX]\s+|\s*×\s*|\s+)(\S.*)$")
 # "Name x4", "Name x 4", "Name ×4"
 _QTY_LAST_RE = re.compile(r"^(.*\S)(?:\s+[xX]|\s*×)\s*(\d+)$")
-_HEADER_WORDS = frozenset(
-    "character characters action actions song songs item items location locations "
-    "deck decklist main mainboard sideboard maybeboard total card cards and".split()
+# "Name (4)", "Name (x4)", "Name [4x]"
+_QTY_BRACKET_RE = re.compile(r"^(.*\S)\s*[(\[]\s*[xX×]?\s*(\d{1,2})\s*[xX×]?\s*[)\]]$")
+# A set tag after the name: "[Whispers in the Well]", "[WHI] 133", "(WHI) 133".
+_SET_TAG_RE = re.compile(
+    r"(?<=\S)\s*(?:\[(?!\s*[xX×]?\s*\d+\s*[xX×]?\s*\])[^\]]*\](?:\s*#?\d+(?:/\d+)?)?"
+    r"|\((?=[A-Za-z0-9]*[A-Za-wyzA-WYZ])[A-Za-z0-9]{2,5}\)\s*#?\d+(?:/\d+)?)$"
+)
+# A note after the name: "Name # maybe 3", "Name // from a friend". "#133" isn't one.
+_COMMENT_RE = re.compile(r"\s+(?:#(?!\d)|//).*$")
+_INVISIBLE_RE = re.compile("[\ufeff\u200b]")
+
+_SIDEBOARD_WORDS = frozenset({"sideboard", "maybeboard"})
+_MAIN_DECK_WORDS = frozenset({"main", "mainboard", "deck", "decklist"})
+_HEADER_WORDS = _SIDEBOARD_WORDS | _MAIN_DECK_WORDS | frozenset(
+    "character characters action actions song songs item items location locations total cards and".split()
 )
 _COST_BRACKETS = [(1, 2, "1-2"), (3, 4, "3-4"), (5, 6, "5-6"), (7, None, "7+")]
 
 
-def _is_section_header(name: str) -> bool:
-    """True for a plain heading such as "Characters (24)" or "Actions & Songs:"."""
-    words = [w for w in name_key(name).split() if not w.isdigit()]
-    return bool(words) and all(w in _HEADER_WORDS for w in words)
+def _header_words(name: str) -> set[str]:
+    """The words of a plain heading such as "Characters (24)" or "Actions &
+    Songs:", or an empty set if this isn't one."""
+    words = {w for w in name_key(name).split() if not w.isdigit()}
+    return words if words <= _HEADER_WORDS else set()
+
+
+def _clean_line(line: str) -> str:
+    """The line without invisible characters, a trailing note or a set tag."""
+    line = _INVISIBLE_RE.sub("", line).strip()
+    return _SET_TAG_RE.sub("", _COMMENT_RE.sub("", line))
 
 
 def _quantity_splits(line: str) -> list[tuple[int, str]]:
@@ -33,11 +52,11 @@ def _quantity_splits(line: str) -> list[tuple[int, str]]:
     splits = []
     m = _QTY_FIRST_RE.match(line)
     if m:
-        splits.append((int(m.group(1)), m.group(2).strip()))
-    m = _QTY_LAST_RE.match(line)
+        splits.append((int(m.group(1)), m.group(2)))
+    m = _QTY_LAST_RE.match(line) or _QTY_BRACKET_RE.match(line)
     if m:
-        splits.append((int(m.group(2)), m.group(1).strip()))
-    return splits
+        splits.append((int(m.group(2)), m.group(1)))
+    return [(qty, _SET_TAG_RE.sub("", name.strip())) for qty, name in splits]
 
 
 def _parse_line(line: str, is_name: Callable[[str], bool] | None) -> tuple[int, str]:
@@ -46,33 +65,56 @@ def _parse_line(line: str, is_name: Callable[[str], bool] | None) -> tuple[int, 
     if not readings:
         return 1, line
     if is_name:
-        for qty, name in [(1, line), *readings]:
+        # is_name ignores a trailing "(...)", so a bracketed quantity has to be
+        # read as one before the whole line is tried as a name.
+        whole = [] if _QTY_BRACKET_RE.match(line) else [(1, line)]
+        for qty, name in whole + readings:
             if is_name(name):
                 return qty, name
     return readings[0]
 
 
-def parse_deck_list(
+def parse_deck_sections(
     text: str, is_name: Callable[[str], bool] | None = None,
-) -> list[tuple[int, str]]:
-    """Parse a raw deck list into (quantity, card_name) pairs.
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+    """Parse a raw deck list into (main deck, sideboard), each a list of
+    (quantity, card_name) pairs.
 
     Accepts "4x Card Name", "4xCard Name", "4× Card Name", "4 Card Name",
-    "Card Name x4", and "Card Name" (implicit qty 1). Skips blank lines, lines
-    starting with "#" or "//", and plain section headers ("Characters (24)").
+    "Card Name x4", "Card Name (4)", and "Card Name" (implicit qty 1). Set tags
+    after the name ("[WHI] 133", "(WHI) 133", "[Fabled]") and trailing
+    "# note" or "// note" comments are dropped. Skips blank lines, lines
+    starting with "#" or "//", lines with quantity 0, and plain section headers
+    ("Characters (24)"). Cards under a Sideboard or Maybeboard header go to the
+    sideboard, until a main-deck header.
 
     `is_name` tells whether some text is a real card name. Pass it so a card
     such as "99 Puppies" isn't read as 99 copies of "Puppies".
     """
-    entries: list[tuple[int, str]] = []
+    main: list[tuple[int, str]] = []
+    side: list[tuple[int, str]] = []
+    section = main
     for raw_line in text.splitlines():
-        line = raw_line.strip()
+        line = _clean_line(raw_line)
         if not line or line.startswith("#") or line.startswith("//"):
             continue
         qty, name = _parse_line(line, is_name)
-        if not _is_section_header(name):
-            entries.append((qty, name))
-    return entries
+        header = _header_words(name)
+        if header & _SIDEBOARD_WORDS:
+            section = side
+        elif header & _MAIN_DECK_WORDS:
+            section = main
+        if not header and qty > 0:
+            section.append((qty, name))
+    return main, side
+
+
+def parse_deck_list(
+    text: str, is_name: Callable[[str], bool] | None = None,
+) -> list[tuple[int, str]]:
+    """The main deck of a raw deck list as (quantity, card_name) pairs. See
+    parse_deck_sections for the accepted formats."""
+    return parse_deck_sections(text, is_name)[0]
 
 
 def _cost_bracket(cost: int) -> str:
@@ -110,15 +152,16 @@ def combine_deck_lines(parsed: list[tuple[int, str]]) -> tuple[dict[str, int], d
     return combined, name_by_key
 
 
-def _resolve_deck(deck_text: str) -> tuple[list[tuple[dict, int]], list[dict]]:
-    """Match every deck line to a card.
+def _resolve_deck(deck_text: str) -> tuple[list[tuple[dict, int]], list[dict], int]:
+    """Match every main-deck line to a card.
 
-    Returns ([(card, qty)], unresolved). Lines that name the same card are
+    Returns ([(card, qty)], unresolved, sideboard card count). Lines that name the same card are
     added together. Only exact names count (see match_card's strict mode);
     everything else is returned as {"name", "qty", "suggestions"}, where
     suggestions holds up to 3 full names.
     """
-    combined, name_by_key = combine_deck_lines(parse_deck_list(deck_text, is_card_name))
+    main, side = parse_deck_sections(deck_text, is_card_name)
+    combined, name_by_key = combine_deck_lines(main)
     resolved: dict[str, list] = {}
     unresolved: list[dict] = []
     for key, qty in combined.items():
@@ -131,7 +174,7 @@ def _resolve_deck(deck_text: str) -> tuple[list[tuple[dict, int]], list[dict]]:
             })
             continue
         resolved.setdefault(card_key(card_full_name(match.card)), [match.card, 0])[1] += qty
-    return [(card, qty) for card, qty in resolved.values()], unresolved
+    return [(card, qty) for card, qty in resolved.values()], unresolved, sum(q for q, _ in side)
 
 
 def _core_check(cards: list[dict], duels_lookup: dict | None) -> dict:
@@ -171,7 +214,7 @@ def analyze_deck(deck_text: str, duels_lookup: dict | None = None) -> dict:
     card rows). total_cards and unique_cards include unresolved lines; the
     other stats don't.
     """
-    resolved, unresolved = _resolve_deck(deck_text)
+    resolved, unresolved, sideboard_cards = _resolve_deck(deck_text)
 
     total_cards = sum(q for _, q in resolved) + sum(u["qty"] for u in unresolved)
     unique_cards = len(resolved) + len(unresolved)
@@ -251,6 +294,7 @@ def analyze_deck(deck_text: str, duels_lookup: dict | None = None) -> dict:
         "lore_per_turn": lore_per_turn,
         "legality": legality,
         "unresolved": unresolved,
+        "sideboard_cards": sideboard_cards,
         "entries": entries,
     }
 
@@ -265,9 +309,10 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
     entries against live prices.
 
     Returns a dict with keys: entries (list of {name, needed, owned, missing}),
-    unresolved (list of {name, qty, suggestions}).
+    unresolved (list of {name, qty, suggestions}), sideboard_cards (count of
+    cards left out because they're under a Sideboard/Maybeboard header).
     """
-    resolved, unresolved = _resolve_deck(deck_text)
+    resolved, unresolved, sideboard_cards = _resolve_deck(deck_text)
     entries: list[dict] = []
     for card, needed in resolved:
         name = card_full_name(card)
@@ -278,4 +323,4 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
             "owned": owned,
             "missing": max(needed - owned, 0),
         })
-    return {"entries": entries, "unresolved": unresolved}
+    return {"entries": entries, "unresolved": unresolved, "sideboard_cards": sideboard_cards}

@@ -193,3 +193,10 @@ class TestDeck:
 def test_not_a_log(cards):
     r = analyze_game_log("hello there", card_index=cards)
     assert "error" in r
+
+
+def test_deck_counts_reads_odd_names_and_leaves_the_sideboard_out():
+    from lorcana_mcp.gamelog import _deck_counts
+    counts, sideboard = _deck_counts("99 Puppies\n4 Break\nSideboard\n3 Smash", {"99 Puppies": {}, "Break": {}})
+    assert sorted(counts.values()) == [1, 4]
+    assert sideboard == 3

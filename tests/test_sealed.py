@@ -169,3 +169,12 @@ class TestBuildSealedDeckTool:
         from lorcana_mcp.server import build_sealed_deck as tool
         with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_set_cards()):
             assert "No cards recognized" in tool("Nope Card")
+
+
+def test_pool_lines_the_parser_could_misread():
+    cards = [_card("99 Puppies", 2, "Ruby", 1), _card("Break", 2, "Ruby", 2),
+             _card("Smash", 3, "Steel", 3)]
+    pool = resolve_pool("99 Puppies\nBreak (133)\nBreak (2)\nCard 46\nSideboard\n2 Smash", cards, None)
+    # "(133)" is a collector number, "(2)" a quantity, and sideboard cards were opened too.
+    assert {c["fullName"]: q for c, q in pool["pool"]} == {"99 Puppies": 1, "Break": 3, "Smash": 2}
+    assert pool["unresolved"] == [("Card 46", 1)]

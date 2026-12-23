@@ -1259,6 +1259,10 @@ def _unresolved_hint(entry: dict) -> str:
     return f" —{hint}" if hint else ""
 
 
+def _sideboard_note(count: int) -> str:
+    return f"_Left out {count} card(s) listed under a Sideboard/Maybeboard header._"
+
+
 def _core_legal_line(legality: dict) -> str:
     """analyze_deck's "is every card Core-legal today" line."""
     if not legality["core_checked"]:
@@ -1281,9 +1285,11 @@ def analyze_deck(deck_list: str) -> str:
     own or can afford.
 
     Accepts one card per line. "4x Goofy - Musketeer", "4 Goofy - Musketeer",
-    "4xGoofy - Musketeer", "4× Goofy - Musketeer" and "Goofy - Musketeer x4" all
-    work; the quantity is optional and defaults to 1. Skips comments ("#" or
-    "//") and section headers such as "Characters (24)".
+    "4xGoofy - Musketeer", "4× Goofy - Musketeer", "Goofy - Musketeer x4" and
+    "Goofy - Musketeer (4)" all work; the quantity is optional and defaults to 1.
+    Set tags ("[TFC] 4", "(TFC) 4"), "#" or "//" comments and section headers
+    such as "Characters (24)" are ignored. Cards under a Sideboard or Maybeboard
+    header are left out, and the reply says how many.
 
     Reports: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count,
     color split, card type split, an estimated lore-per-turn (sum of Character lore
@@ -1368,6 +1374,8 @@ def analyze_deck(deck_list: str) -> str:
             "\nUnrecognized card names (counted in the card total only):\n" +
             "\n".join(f"  {u['qty']}x {u['name']}{_unresolved_hint(u)}" for u in result["unresolved"])
         )
+    if result["sideboard_cards"]:
+        lines.append("\n" + _sideboard_note(result["sideboard_cards"]))
 
     return "\n".join(lines)
 
@@ -1384,7 +1392,8 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     Name` per line) against an enriched collection CSV. Names must be exact, as
     in `analyze_deck` (case, accents and punctuation don't matter, so TCGPlayer
     spellings match). Anything else is listed under "Unrecognized card names"
-    with suggestions and left out of the tallies. For every card you're short on, price comes first from the CSV's
+    with suggestions and left out of the tallies, and cards under a Sideboard
+    or Maybeboard header are left out too. For every card you're short on, price comes first from the CSV's
     own TCG Market Price if you already own at least one printing (no network
     needed); only cards you own zero copies of fall back to a live TCGPlayer
     lookup via tcgcsv.com for the cheapest printing across all sets/rarities
@@ -1411,7 +1420,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
 
     result = _what_am_i_missing(deck_list, owned_counts)
 
-    if not result["entries"] and not result["unresolved"]:
+    if not (result["entries"] or result["unresolved"] or result["sideboard_cards"]):
         return 'No cards found in deck list. Expected one card per line, e.g. "4x Goofy - Musketeer".'
 
     have_fully = [e for e in result["entries"] if e["missing"] == 0]
@@ -1458,6 +1467,9 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
         lines.append("### Unrecognized card names")
         for u in result["unresolved"]:
             lines.append(f"- {u['qty']}x {u['name']}{_unresolved_hint(u)}")
+
+    if result["sideboard_cards"]:
+        lines.append("\n" + _sideboard_note(result["sideboard_cards"]))
 
     return "\n".join(lines)
 

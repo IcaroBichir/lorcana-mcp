@@ -20,8 +20,8 @@ from __future__ import annotations
 import re
 from itertools import combinations
 
-from .api import _card_colors, _card_score, _query_tokens, _tokenize, dedupe_by_full_name
-from .deck import parse_deck_list
+from .api import _card_colors, _card_score, _query_tokens, _tokenize, card_full_name, card_key, dedupe_by_full_name
+from .deck import parse_deck_sections
 from .deckbuilder import (
     _color_subset_ok as _lower_subset_ok, allocate_deck, compute_shift_synergy, curve_targets, score_card,
 )
@@ -45,6 +45,8 @@ _NUMBER_RE = re.compile(
 )
 
 _HASH_NUMBER_RE = re.compile(r"^(\s*(?:\d+\s*[xX]?\s+)?)#\s*(?=\d)", re.MULTILINE)
+# "Name (45)": in a pool that is a collector number, not 45 copies.
+_BRACKET_NUMBER_RE = re.compile(r"(?<=\S)[ \t]*[(\[][ \t]*\d{2,3}[ \t]*[)\]][ \t]*$", re.MULTILINE)
 
 # A name query resolves when the best card clears this score and is clearly
 # ahead of the runner-up. Mirrors api.resolve_card's thresholds, slightly
@@ -118,7 +120,10 @@ def resolve_pool(pool_text: str, lj_cards: list[dict], set_code: str | None) -> 
     # "#123" is a collector number here, not a comment — un-hash it before
     # the shared deck-list parser (which skips "#" lines) sees it.
     pool_text = _HASH_NUMBER_RE.sub(r"\1", pool_text)
-    for qty, line in parse_deck_list(pool_text):
+    pool_text = _BRACKET_NUMBER_RE.sub("", pool_text)
+    names = {card_key(card_full_name(c)) for c in everything}
+    main, side = parse_deck_sections(pool_text, lambda text: card_key(text) in names)
+    for qty, line in main + side:  # every opened card is in the pool
         card, candidates = _resolve_line(line, set_cards, scoped, everything)
         if card is None:
             if candidates:

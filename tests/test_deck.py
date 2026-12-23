@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from lorcana_mcp.api import build_duels_lookup
-from lorcana_mcp.deck import parse_deck_list, analyze_deck, combine_deck_lines, what_am_i_missing
+from lorcana_mcp.deck import parse_deck_list, parse_deck_sections, analyze_deck, combine_deck_lines, what_am_i_missing
 
 
 # ── parse_deck_list ─────────────────────────────────────────────────────────────
@@ -36,6 +36,8 @@ class TestParseDeckList:
     @pytest.mark.parametrize("line", [
         "4xGoofy - Musketeer", "4 x Goofy - Musketeer", "4× Goofy - Musketeer", "4×Goofy - Musketeer",
         "Goofy - Musketeer x4", "Goofy - Musketeer x 4", "Goofy - Musketeer ×4",
+        "Goofy - Musketeer (4)", "Goofy - Musketeer (x4)", "Goofy - Musketeer [4]",
+        "\ufeff4 Goofy - Musketeer", "\u200b4 Goofy - Musketeer",
     ])
     def test_other_quantity_formats(self, line):
         assert parse_deck_list(line) == [(4, "Goofy - Musketeer")]
@@ -54,6 +56,33 @@ class TestParseDeckList:
     def test_section_headers_skipped(self):
         text = "Characters (24)\n4x Goofy - Musketeer\nActions & Songs:\n2x Dragon Fire\nTotal: 60 cards\n24 Characters"
         assert parse_deck_list(text) == [(4, "Goofy - Musketeer"), (2, "Dragon Fire")]
+
+    @pytest.mark.parametrize("line", [
+        "4 {} [WHI] 133", "4 {} [Whispers in the Well]", "4 {} (WHI) 133", "4x {} (P3) 57/204",
+        "{} [WHI] 133 x4", "{} x4 (WHI) 133", "4 {} # maybe 3", "4 {} // 2 from a friend",
+        "4 {} (WHI) 133 # note",
+    ])
+    @pytest.mark.parametrize("name", ["Dragon Fire", "99 Puppies", "4*Town - Made by the Vine"])
+    def test_set_tags_and_trailing_notes_dropped(self, line, name):
+        assert parse_deck_list(line.format(name), lambda text: text == name) == [(4, name)]
+
+    def test_bracketed_quantity_with_a_suffix_blind_name_check(self):
+        # is_card_name ignores a trailing "(...)", which must not hide the 4.
+        def is_name(text):
+            return text in ("Dragon Fire", "Dragon Fire (4)")
+        assert parse_deck_list("Dragon Fire (4)", is_name) == [(4, "Dragon Fire")]
+
+    def test_zero_copies_skipped(self):
+        assert parse_deck_list("0x Dragon Fire\n1x Smash") == [(1, "Smash")]
+
+    def test_unknown_line_starting_with_card_is_kept(self):
+        assert parse_deck_list("2 Card 45\nCard 46") == [(2, "Card 45"), (1, "Card 46")]
+
+    def test_sideboard_kept_apart_until_a_main_deck_header(self):
+        text = "4 Dragon Fire\nSideboard (3)\n3 Break\nMaybeboard:\n2 Smash\nMain deck\n1 Goofy"
+        main, side = parse_deck_sections(text)
+        assert main == parse_deck_list(text) == [(4, "Dragon Fire"), (1, "Goofy")]
+        assert side == [(3, "Break"), (2, "Smash")]
 
     def test_empty_text(self):
         assert parse_deck_list("") == []
@@ -263,5 +292,5 @@ class TestWhatAmIMissing:
     def test_empty_deck_list(self, use_cards):
         fetch = use_cards()
         result = what_am_i_missing("", {})
-        assert result == {"entries": [], "unresolved": []}
+        assert result == {"entries": [], "unresolved": [], "sideboard_cards": 0}
         fetch.assert_not_called()

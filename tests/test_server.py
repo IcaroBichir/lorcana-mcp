@@ -763,6 +763,10 @@ class TestAnalyzeDeckOutput:
     def test_copy_limit_shows_the_cards_own_limit(self):
         assert "3x The Glass Slipper (max 2)" in _analyze("3x The Glass Slipper", self._DUELS)
 
+    def test_sideboard_count_shown(self):
+        out = _analyze("4x Dragon Fire\nSideboard\n3x Dragon Fire", self._DUELS)
+        assert "Left out 3 card(s)" in out
+
     def test_unrecognized_line_shows_suggestion(self):
         out = _analyze("4x Goofy - Musketer", self._DUELS)
         assert "4x Goofy - Musketer — Did you mean: Goofy - Musketeer?" in out

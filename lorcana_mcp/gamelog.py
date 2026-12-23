@@ -21,6 +21,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .names import name_key
+
 YOU, OPP = "you", "opp"
 _SIDE = {"You": YOU, "Your": YOU, "Opponent": OPP, "Opponent's": OPP}
 
@@ -455,12 +457,15 @@ class GameLog:
 
 # ── Analysis ───────────────────────────────────────────────────────────────────
 
-def _deck_counts(deck_text: str) -> Counter:
-    from .deck import parse_deck_list
+def _deck_counts(deck_text: str, cards: CardIndex) -> tuple[Counter, int]:
+    """(copies per main-deck card, number of sideboard cards left out)."""
+    from .deck import parse_deck_sections
+    known = {name_key(n) for n in cards}
+    main, side = parse_deck_sections(deck_text, lambda text: name_key(text) in known)
     c: Counter = Counter()
-    for qty, name in parse_deck_list(deck_text):
+    for qty, name in main:
         c[name.strip()] += qty
-    return c
+    return c, sum(qty for qty, _ in side)
 
 
 _STALE_HEADING = re.compile(r"\b(retired|archived|old|previous|superseded|budget|alt)\b", re.I)
@@ -693,7 +698,9 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     # 10. Deck comparison.
     deck_notes: list[str] = []
     if deck_text.strip():
-        deck = _deck_counts(deck_text)
+        deck, sideboard_cards = _deck_counts(deck_text, cards)
+        if sideboard_cards:
+            deck_notes.append(f"{sideboard_cards} sideboard card(s) in the deck list were left out.")
         not_in = sorted(n for n in s.seen_you if n not in deck and n in cards)
         if not_in:
             deck_notes.append("Cards from the log that aren't in the given deck list (is it the right list?): "
