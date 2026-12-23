@@ -633,12 +633,10 @@ class TestBuildDeckValidation:
         result = build_deck("Amber,Ruby,Steel", format="core")
         assert "allows at most 2" in result
 
-    def test_up_to_6_colors_allowed_for_infinity(self):
+    def test_infinity_is_limited_to_2_inks(self):
         from lorcana_mcp.server import build_deck
-        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]):
-            result = build_deck("Amber,Amethyst,Emerald,Ruby,Sapphire,Steel", format="infinity")
-        assert "allows at most" not in result
+        result = build_deck("Amber,Ruby,Steel", format="infinity")
+        assert "allows at most 2" in result
 
     def test_collection_mode_requires_csv(self):
         from lorcana_mcp.server import build_deck

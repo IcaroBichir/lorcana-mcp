@@ -1490,8 +1490,8 @@ def build_deck(
 
     Args:
         ink_colors: Comma-separated ink color(s), e.g. "Amber,Sapphire".
-                    1-2 colors for core/core_zh/core_ja/poorcana, 1-6 for
-                    infinity, 1-3 for coconut (must include the Coconut
+                    1-2 colors for core/core_zh/core_ja/poorcana/infinity,
+                    1-3 for coconut (must include the Coconut
                     card's own ink — see coconut_card). May be omitted
                     entirely when format="coconut" and coconut_card is also
                     omitted — that combination just lists the 18 beta
@@ -1561,7 +1561,7 @@ def build_deck(
     if unknown:
         return f'Unknown ink color(s): {", ".join(unknown)}. Valid: {", ".join(sorted(valid_inks.values()))}.'
 
-    max_colors = 6 if fmt == "infinity" else (3 if fmt == "coconut" else 2)
+    max_colors = 3 if fmt == "coconut" else 2
     if len(raw_colors) > max_colors:
         return (
             f'{DUELS_FORMAT_LABELS.get(fmt, fmt)} allows at most {max_colors} '
