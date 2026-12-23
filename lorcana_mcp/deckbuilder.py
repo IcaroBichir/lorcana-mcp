@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .api import _card_colors, dedupe_by_full_name, filter_by_format, is_song, singer_value
+from .api import _card_colors, card_key, dedupe_by_full_name, filter_by_format, is_song, singer_value
 
 # ── Candidate pool ───────────────────────────────────────────────────────────
 
@@ -124,7 +124,7 @@ def build_candidate_pool(
         pool = [c for c in pool if str(c.get("setCode")) in rotation_safe_codes]
     pool += preview
     if owned_counts is not None:
-        pool = [c for c in pool if owned_counts.get((c.get("fullName") or "").lower(), 0) > 0]
+        pool = [c for c in pool if owned_counts.get(card_key(c.get("fullName") or ""), 0) > 0]
     return pool
 
 

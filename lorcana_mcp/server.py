@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import re
 from collections import Counter
 
 from mcp.server.fastmcp import FastMCP
@@ -30,6 +29,7 @@ from .sealed import (
     _color_subset_ok as _sealed_subset,
 )
 from .meta import format_meta_snapshot
+from .names import strip_promo_suffix
 from .update_check import startup_stderr_notice, get_meta_notice
 
 mcp = FastMCP(
@@ -54,11 +54,13 @@ mcp = FastMCP(
     ),
 )
 
-_PROMO_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
-
 
 def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float]]:
-    """Product Name (promo suffix stripped, lowercased) -> (owned qty, cheapest known price).
+    """(owned quantity by card_key(Product Name), cheapest known price by
+    lowercased Product Name without its promo suffix).
+
+    card_key ignores accents, punctuation and spacing, so TCGPlayer's "Hector"
+    counts for LorcanaJSON's "Héctor". Look quantities up with card_key too.
 
     The price side lets callers reuse the enriched CSV's own TCG Market Price
     column instead of hitting an external pricing API for cards already owned
@@ -72,10 +74,10 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float
             # never owned for deck building; player-deck reprints count.
             if is_quest_only_row(row):
                 continue
-            name = _PROMO_SUFFIX_RE.sub("", row.get("Product Name", "")).strip()
+            name = strip_promo_suffix(row.get("Product Name", ""))
             if not name:
                 continue
-            key = name.lower()
+            key = card_key(name)
 
             try:
                 qty = int(float(row.get("Add to Quantity", "0") or "0"))
@@ -88,8 +90,9 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float
             if price_str:
                 try:
                     price = float(price_str)
-                    if key not in prices or price < prices[key]:
-                        prices[key] = price
+                    price_key = name.lower()
+                    if price_key not in prices or price < prices[price_key]:
+                        prices[price_key] = price
                 except ValueError:
                     pass
 
@@ -97,7 +100,7 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float
 
 
 def _load_owned_counts(csv_path: str) -> dict[str, int]:
-    """Product Name (promo suffix stripped) -> total owned quantity."""
+    """card_key(Product Name) -> total owned quantity."""
     return _load_collection_csv(csv_path)[0]
 
 
@@ -972,7 +975,7 @@ def find_song_synergies(
             f"Singer {sv}" if sv is not None else "—",
         ]
         if owned is not None:
-            qty = owned.get(card.get("fullName", "").lower(), 0)
+            qty = owned.get(card_key(card_full_name(card)), 0)
             cells.append(f"{qty}x" if qty else "Not owned")
         return "| " + " | ".join(cells) + " |"
 
@@ -1779,7 +1782,7 @@ def build_deck(
         # rule entirely rather than adding to it.
         cap = 1 if (fmt == "coconut" and card.get("fullName") != coconut_associated_name) else 4
         if mode == "collection":
-            cap = min(cap, owned_counts.get((card.get("fullName") or "").lower(), 0))
+            cap = min(cap, owned_counts.get(card_key(card_full_name(card)), 0))
         return cap
 
     max_copies_fn = _max_copies if (mode == "collection" or fmt == "coconut") else None
@@ -1929,8 +1932,8 @@ def build_deck(
                 {
                     "name": card.get("fullName", ""),
                     "needed": qty,
-                    "owned": owned_counts.get((card.get("fullName") or "").lower(), 0),
-                    "missing": max(qty - owned_counts.get((card.get("fullName") or "").lower(), 0), 0),
+                    "owned": owned_counts.get(card_key(card_full_name(card)), 0),
+                    "missing": max(qty - owned_counts.get(card_key(card_full_name(card)), 0), 0),
                 }
                 for card, qty in sorted_picks
             ]

@@ -230,17 +230,17 @@ class TestCombineDeckLines:
 class TestWhatAmIMissing:
     def test_fully_owned_card_has_zero_missing(self, use_cards):
         use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
-        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy - musketeer": 4})
+        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy musketeer": 4})
         assert result["entries"] == [{"name": "Goofy - Musketeer", "needed": 4, "owned": 4, "missing": 0}]
 
     def test_owned_more_than_needed_still_zero_missing(self, use_cards):
         use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
-        result = what_am_i_missing("2x Goofy - Musketeer", {"goofy - musketeer": 6})
+        result = what_am_i_missing("2x Goofy - Musketeer", {"goofy musketeer": 6})
         assert result["entries"][0]["missing"] == 0
 
     def test_partially_owned_reports_missing_count(self, use_cards):
         use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
-        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy - musketeer": 1})
+        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy musketeer": 1})
         assert result["entries"][0] == {"name": "Goofy - Musketeer", "needed": 4, "owned": 1, "missing": 3}
 
     def test_not_owned_at_all(self, use_cards):
@@ -257,7 +257,7 @@ class TestWhatAmIMissing:
     def test_owned_lookup_uses_resolved_full_name_not_raw_query(self, use_cards):
         # user typed an informal name, but ownership must match the resolved fullName
         use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
-        result = what_am_i_missing("4x goofy musketeer", {"goofy - musketeer": 4})
+        result = what_am_i_missing("4x goofy musketeer", {"goofy musketeer": 4})
         assert result["entries"][0]["owned"] == 4
 
     def test_empty_deck_list(self, use_cards):

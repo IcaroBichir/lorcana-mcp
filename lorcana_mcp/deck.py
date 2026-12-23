@@ -259,7 +259,7 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
     """
     Compare a deck list against owned card quantities.
 
-    owned_counts maps a lowercased card fullName to total copies owned (see
+    owned_counts maps api.card_key(card name) to total copies owned (see
     server._load_owned_counts). Pricing isn't computed here — this stays
     price-free so it's easily testable; the caller cross-references missing
     entries against live prices.
@@ -271,7 +271,7 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
     entries: list[dict] = []
     for card, needed in resolved:
         name = card_full_name(card)
-        owned = owned_counts.get(name.lower(), 0)
+        owned = owned_counts.get(card_key(name), 0)
         entries.append({
             "name": name,
             "needed": needed,

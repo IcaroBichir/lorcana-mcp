@@ -553,6 +553,13 @@ class TestFindSongSynergies:
             result = find_song_synergies(song_name="Let It Go")
         assert "Characters that can sing" in result
 
+    def test_ownership_ignores_spelling_differences(self, csv_file):
+        from lorcana_mcp.server import find_song_synergies
+        path = csv_file([{"Product Name": "Hector Rivera - Star", "Add to Quantity": "3"}])
+        pool = [_character("Héctor Rivera - Star", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool):
+            assert "3x" in find_song_synergies(cost=5, collection_csv=path)
+
     def test_fetch_failure_returns_error(self):
         from lorcana_mcp.server import find_song_synergies
         with patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
@@ -619,6 +626,20 @@ class TestWhatAmIMissing:
              patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Could not fetch live TCGPlayer prices" in result
+
+    def test_tcgplayer_spelling_counts_as_owned(self, csv_file):
+        from lorcana_mcp.server import what_am_i_missing
+        path = csv_file([
+            {"Product Name": "Hector Rivera - Gone to Pieces", "Add to Quantity": "1"},
+            {"Product Name": "Hector Rivera - Gone to Pieces (Promo)", "Add to Quantity": "1"},
+            {"Product Name": "Chien-Po  - Snow Warrior", "Add to Quantity": "2"},
+        ])
+        pool = [_wam_card("Héctor Rivera - Gone to Pieces"), _wam_card("Chien-Po - Snow Warrior")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            result = what_am_i_missing(
+                "2x Héctor Rivera - Gone to Pieces\n2x Chien Po – Snow Warrior", path)
+        assert "Already have (2)" in result
+        assert "Missing or short" not in result
 
     def test_unresolved_card_listed_separately(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
@@ -822,6 +843,15 @@ class TestBuildDeckIdealMode:
 
 
 class TestBuildDeckCollectionMode:
+    def test_owned_cards_match_across_spellings(self, csv_file):
+        from lorcana_mcp.server import build_deck
+        cards = [_bd_card("Héctor - Star", 3, "Character", "Amber", number=1)]
+        path = csv_file([{"Product Name": "Hector - Star", "Add to Quantity": "3"}])
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
+             patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
+            result = build_deck("Amber", mode="collection", format="core", collection_csv=path)
+        assert "3x Héctor - Star" in result
+
     def test_never_exceeds_owned_quantity_and_reports_honest_shortfall(self, csv_file):
         from lorcana_mcp.server import build_deck
         cards, duels = _bd_abundant_pool()
