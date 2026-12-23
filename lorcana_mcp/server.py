@@ -413,7 +413,7 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
                 + _did_you_mean([card_full_name(c) for c in match.suggestions]))
     out = _format_card_detail(card)
     if match.kind == "fuzzy":
-        out = f'_No card is named exactly "{name}". This is the closest match._\n\n' + out
+        out = _close_match_note(name) + out
     others = len(match.versions) - 1
     if others > 0:
         out += (
@@ -429,6 +429,11 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
             "lookup_card(name, format=\"coconut\") for the Coconut version._"
         )
     return out
+
+
+def _close_match_note(name: str) -> str:
+    """Printed above an answer about a card whose name isn't what was typed."""
+    return f'_No card is named exactly "{name}". This is the closest match._\n\n'
 
 
 def _did_you_mean(names: list[str]) -> str:
@@ -501,7 +506,8 @@ def resolve_card(name: str, set_name: str = "") -> str:
     card is meant.
 
     Returns one of three shapes:
-      - A single exact or confident match: full card detail (same as lookup_card).
+      - A single exact or confident match: full card detail (same as
+        lookup_card), with a note on top if the name wasn't exact.
       - Multiple plausible matches: a ranked top-3 list with confidence scores,
         for you to disambiguate (e.g. "Pete" with no further qualifier, or a
         bare character name matching several printings).
@@ -517,7 +523,8 @@ def resolve_card(name: str, set_name: str = "") -> str:
         return f'No card found matching "{name}"' + (f' in set "{set_name}"' if set_name else "") + "."
 
     if result["match_type"] == "resolved":
-        return _format_card_detail(result["candidates"][0][1])
+        note = _close_match_note(name) if result.get("close_match") else ""
+        return note + _format_card_detail(result["candidates"][0][1])
 
     lines = [f'Multiple cards could match "{name}" — did you mean one of these?\n']
     for score, card in result["candidates"]:
@@ -626,6 +633,7 @@ def list_printings(name: str, fmt: str = "") -> str:
     if not matches:
         matches = [c for c in lj_cards if q in card_key(card_full_name(c))]
         scope = "substring"
+    note = ""
     if not matches:
         res = _resolve_card(name)
         if res["match_type"] == "not_found":
@@ -635,6 +643,9 @@ def list_printings(name: str, fmt: str = "") -> str:
             char = card_key(resolved.get("name") or "")
             matches = [c for c in lj_cards if card_key(c.get("name") or "") == char]
             scope = "character"
+            if res.get("close_match"):
+                note = _close_match_note(name)
+                name = resolved.get("name") or name
         else:
             lines = [f'"{name}" is ambiguous — did you mean one of these? '
                      f"Call list_printings again with a full name:\n"]
@@ -712,7 +723,7 @@ def list_printings(name: str, fmt: str = "") -> str:
     else:
         header = f"**{name} — {len(groups)} card(s), {total_printings} printing(s)**"
 
-    out = [header, ""]
+    out = [note + header, ""]
     any_price = any(r["price"] != "—" for r in rows)
     fmt_col = f" {DUELS_FORMAT_LABELS.get(fmt, fmt)}? |" if fmt else ""
     fmt_sep = " --- |" if fmt else ""
@@ -918,6 +929,8 @@ def find_song_synergies(
     if song_name and cost >= 0:
         return "Provide either song_name or cost, not both."
 
+    note = ""
+
     if song_name:
         result = _resolve_card(song_name)
         if result["match_type"] == "not_found":
@@ -934,6 +947,8 @@ def find_song_synergies(
             return f'"{song_card.get("fullName")}" is not a Song card.'
         song_cost = song_card.get("cost")
         song_display = song_card.get("fullName", song_name)
+        if result.get("close_match"):
+            note = _close_match_note(song_name)
     elif cost >= 0:
         song_cost = cost
         song_display = f"cost {cost}"
@@ -951,7 +966,7 @@ def find_song_synergies(
     matches = find_song_singers(song_cost, lj_cards, colors=color_list or None)
 
     if not matches:
-        return f"No characters can sing a song costing {song_cost}."
+        return f"{note}No characters can sing a song costing {song_cost}."
 
     owned = _load_owned_counts(collection_csv) if collection_csv else None
 
@@ -965,7 +980,7 @@ def find_song_synergies(
     singers = [c for c in page if singer_value(c) is not None]
     plain = [c for c in page if singer_value(c) is None]
 
-    lines = [f"**Characters that can sing \"{song_display}\"** (cost {song_cost}) — {total} match(es)\n"]
+    lines = [f"{note}**Characters that can sing \"{song_display}\"** (cost {song_cost}) — {total} match(es)\n"]
 
     def _row(card: dict) -> str:
         ink = "/".join(_card_colors(card)) or "—"

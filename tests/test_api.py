@@ -628,6 +628,16 @@ class TestMatchCard:
     def test_promo_suffix_is_ignored(self):
         assert self._match("Goofy - Musketeer (Promo)", strict=True).kind == "exact"
 
+    def test_bracketed_text_after_a_character_is_not_ignored(self):
+        # It could be a wrong subtitle, so it must not pick the only Héctor.
+        assert self._match("Héctor Rivera (Totally Other)", strict=True).card is None
+
+    def test_fuzzy_match_never_changes_the_character(self):
+        cards = [_lj("Basil", "Disguised Detective"), _lj("Baloo", "Delivery Pilot")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards):
+            assert match_card("Baloo - Disguised Detective").card is None
+            assert match_card("Basill - Disguised Detective").kind == "fuzzy"
+
     def test_newest_regular_printing_wins_over_newer_promo(self):
         assert self._match("Dragon Fire").card["number"] == 133
 

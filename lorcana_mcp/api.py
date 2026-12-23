@@ -858,9 +858,10 @@ class CardIndex:
         return max(printings, key=_printing_rank, default=None)
 
     def versions(self, character: str, set_name: str = "") -> list[dict]:
-        """One printing of each card with exactly this character name, newest first."""
+        """One printing of each card with exactly this character name, newest
+        first. A trailing "(...)" isn't ignored here: it may be a wrong subtitle."""
         best: dict[str, dict] = {}
-        for c in self.by_character.get(card_key(character), []):
+        for c in self.by_character.get(name_key(character), []):
             if not _in_set(c, set_name):
                 continue
             key = card_key(card_full_name(c))
@@ -925,7 +926,7 @@ def match_card(name: str, set_name: str = "", strict: bool = False) -> CardMatch
         return CardMatch("fuzzy", cards[0])
     if not cards:
         # "Diablo - Wrong Subtitle": offer that character's real cards.
-        cards = index.versions(re.split(r"\s[-–—]\s", name)[0], set_name)[:3]
+        cards = index.versions(_character_part(name) or "", set_name)[:3]
     return CardMatch("none", suggestions=cards)
 
 
@@ -1087,19 +1088,28 @@ def _typo_match(query: str, candidates: list[tuple[float, dict]]) -> tuple[float
     return candidates[ratios[0][1]]
 
 
+def _same_character(query: str, card: dict) -> bool:
+    """False if the query names a character ("Baloo - ...") and the card is
+    clearly someone else's. A small typo in the character is fine."""
+    character = _character_part(query)
+    if character is None:
+        return True
+    names = name_key(character), name_key(card.get("name") or "")
+    return difflib.SequenceMatcher(None, *names).ratio() >= 0.8
+
+
 def _classify_candidates(query: str, candidates: list[tuple[float, dict]]) -> dict:
-    """Turn score_candidates output into resolve_card's result shape."""
+    """Turn score_candidates output into resolve_card's result shape. A
+    "resolved" result here is a guess, so it has "close_match": True."""
     if not candidates or candidates[0][0] < _NOT_FOUND_FLOOR:
         return {"match_type": "not_found", "candidates": []}
 
     top_score = candidates[0][0]
     runner_up = candidates[1][0] if len(candidates) > 1 else 0.0
-    if top_score >= _RESOLVED_MIN_SCORE and top_score - runner_up >= _RESOLVED_MIN_GAP:
-        return {"match_type": "resolved", "candidates": candidates[:1]}
-
-    typo = _typo_match(query, candidates)
-    if typo:
-        return {"match_type": "resolved", "candidates": [typo]}
+    clear_winner = top_score >= _RESOLVED_MIN_SCORE and top_score - runner_up >= _RESOLVED_MIN_GAP
+    best = candidates[0] if clear_winner else _typo_match(query, candidates)
+    if best and _same_character(query, best[1]):
+        return {"match_type": "resolved", "candidates": [best], "close_match": True}
     return {"match_type": "ambiguous", "candidates": candidates[:3]}
 
 
@@ -1107,7 +1117,8 @@ def resolve_card(query: str, set_name: str = "") -> dict:
     """Classify a card query as resolved / ambiguous / not_found.
 
     Returns {"match_type": "resolved" | "ambiguous" | "not_found",
-             "candidates": [(score, card), ...]}.
+             "candidates": [(score, card), ...]}, plus "close_match": True when
+    a resolved card is a guess rather than the exact name.
 
     "resolved" means the query is a card's exact name, or one candidate is
     confident and clearly ahead of the runner-up (candidates has exactly 1

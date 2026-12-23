@@ -192,6 +192,14 @@ def test_list_printings_unknown_legality_is_not_shown_as_illegal():
     assert "✗" not in row and "?" in row
 
 
+def test_list_printings_close_match_is_labelled():
+    cards = [_lp_card("Vitalisphere", "Vitalisphere", "4", 1, "Common", 1)]
+    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards):
+        out = _run_lp("Vitalisfere", cards=cards)
+    assert out.startswith('_No card is named exactly "Vitalisfere"')
+    assert "Every card named “Vitalisphere”" in out
+
+
 def test_list_printings_prices_shown():
     out = _run_lp("Milo Thatch", prices={111: 4.03, 113: 0.5})
     assert "$4.03" in out
@@ -325,6 +333,13 @@ class TestResolveCard:
         assert "% match" in result
         assert "Elsa - Snow Queen" in result
         assert "Elsa - Spirit of Winter" in result
+
+    def test_close_match_is_labelled(self):
+        from lorcana_mcp.server import resolve_card
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_RESOLVE_CARDS), \
+             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
+            assert "closest match" in resolve_card("Goofy - Musketer")
+            assert "closest match" not in resolve_card("goofy musketeer")
 
     def test_nonsense_query_not_found(self):
         from lorcana_mcp.server import resolve_card
@@ -544,6 +559,14 @@ class TestFindSongSynergies:
             result = find_song_synergies(cost=5, collection_csv=path)
         assert "3x" in result
         assert "Not owned" in result  # Plain Expensive isn't in the CSV
+
+    def test_close_song_match_is_labelled(self):
+        from lorcana_mcp.server import find_song_synergies
+        pool = _SONG_POOL + [_song("Let It Go", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool), \
+             patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            assert find_song_synergies(song_name="Let It Goo").startswith("_No card is named exactly")
+            assert "closest match" not in find_song_synergies(song_name="Let It Go")
 
     def test_exact_song_name_with_capitalisation_twin(self):
         from lorcana_mcp.server import find_song_synergies
