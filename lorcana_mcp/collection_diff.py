@@ -25,7 +25,7 @@ _ENRICHED = ("Card Type", "Ink Cost")
 _SAME_COLLECTION = 0.8
 _THOUSANDS_RE = re.compile(r"\d{1,3}(,\d{3})+")
 _TOP_VALUE = 10
-_MAX_LINES = 150  # per list in the reply
+_MAX_LINES = 40  # per list in the reply
 
 
 class CompareError(Exception):
@@ -441,8 +441,16 @@ def _value_lines(result: dict) -> list[str]:
     return lines + result["price_problems"]
 
 
+def _capped(lines: list[str], indent: str = "") -> list[str]:
+    if len(lines) <= _MAX_LINES:
+        return lines
+    return [*lines[:_MAX_LINES], f"{indent}- …and {len(lines) - _MAX_LINES} more"]
+
+
 def _listed(pairs: list[tuple[str, int]]) -> str:
-    return ", ".join(f"{qty} × {name}" for name, qty in pairs)
+    text = ", ".join(f"{qty} × {name}" for name, qty in pairs[:_MAX_LINES])
+    more = len(pairs) - _MAX_LINES
+    return text + (f", and {more} more" if more > 0 else "")
 
 
 def _deck_lines(deck: dict) -> list[str]:
@@ -459,8 +467,8 @@ def _deck_lines(deck: dict) -> list[str]:
                      else "- Nothing missing among the recognized cards.")
     else:
         lines.append(f"- Still missing {sum(e['missing'] for e in deck['missing'])}:")
-        lines += [f"  - {e['name']} ({e['owned']} of {e['needed']} owned) — {price_text(e)}"
-                  for e in deck["missing"]]
+        lines += _capped([f"  - {e['name']} ({e['owned']} of {e['needed']} owned) — "
+                          f"{price_text(e)}" for e in deck["missing"]], indent="  ")
         costs = [e["line_cost"] for e in deck["missing"] if e["line_cost"] is not None]
         if costs:
             unpriced = len(deck["missing"]) - len(costs)
@@ -468,7 +476,7 @@ def _deck_lines(deck: dict) -> list[str]:
                          + (f", not counting {unpriced} cards without a price" if unpriced else ""))
     if deck["unresolved"]:
         lines.append("- Lines not recognized: "
-                     + ", ".join(f"{u['qty']} × {u['name']}" for u in deck["unresolved"]))
+                     + _listed([(u["name"], u["qty"]) for u in deck["unresolved"]]))
     if deck["sideboard_cards"]:
         lines.append(f"- Sideboard not checked ({deck['sideboard_cards']} cards).")
     return lines
@@ -507,9 +515,7 @@ def _section_lines(changes: list[Change], kind: str, title: str) -> list[str]:
     if copies:
         count += f", {copies:+d} {'copy' if abs(copies) == 1 else 'copies'}"
     lines = ["", f"## {title} — {count}", "",
-             *map(_change_text, found[:_MAX_LINES])]
-    if len(found) > _MAX_LINES:
-        lines.append(f"- …and {len(found) - _MAX_LINES} more, of lower value.")
+             *_capped([_change_text(c) for c in found])]
     return lines
 
 
@@ -525,7 +531,7 @@ def _swap_lines(changes: list[Change]) -> list[str]:
     count = f"{len(lines)} card{'s' if len(lines) != 1 else ''}"
     return ["", f"## Printings swapped — {count}", "",
             "_The same card in another printing or condition, not counted as new._", "",
-            *lines]
+            *_capped(lines)]
 
 
 def format_comparison(result: dict) -> str:
@@ -548,8 +554,7 @@ def format_comparison(result: dict) -> str:
             lines += ["", *missing_price_notes(result["priced"])]
     if result["watchlist"]:
         lines += ["", "## Watchlist", ""]
-        for entry in result["watchlist"]:
-            lines += _watch_lines(entry)
+        lines += _capped([line for entry in result["watchlist"] for line in _watch_lines(entry)])
     for kind, title in _SECTIONS:
         lines += _section_lines(result["changes"], kind, title)
     lines += _swap_lines(result["changes"])

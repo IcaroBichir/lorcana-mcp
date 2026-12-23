@@ -103,7 +103,8 @@ _TCGplayer market price (via tcgcsv.com), cheapest printing of each card — a d
 - Each deck is checked on its own, so one new copy can count for several decks.
 - Decks are checked by card count only, not legality (use `analyze_deck`).
 - Quest-only Illumineer's Quest cards are left out when both files are enriched.
-- Each list shows at most 150 cards, the most valuable first.
+- Each list shows at most 40 entries, then says how many more there are. The
+  card lists put the most valuable first.
 - The reply starts with a warning when less than 80% of the older file's copies
   are in the newer one, or when nothing is new and copies are gone. The files may
   be different collections or in the wrong order. A wrong order isn't always

@@ -303,6 +303,7 @@ def test_a_long_list_is_cut_and_says_how_many_are_left(tmp_path):
     added = text.split("## New cards")[1].split("## ")[0]
     assert added.count("\n- ") == cd._MAX_LINES + 1
     assert "…and 3 more" in added
+    assert cd._MAX_LINES == 40
 
 
 def test_swaps_and_condition_changes_are_not_new_cards(tmp_path):
@@ -336,3 +337,19 @@ def test_the_different_collections_warning_comes_first(tmp_path):
     result = _compare(tmp_path, [_row("Elsa - Snow Queen", 4)],
                       [_row("Olaf - Friendly Snowman", 4, "3")])
     assert cd.format_comparison(result).startswith("⚠️ Only 0% of the older file's copies")
+
+
+def test_every_list_stops_at_40(tmp_path):
+    many = range(45)
+    deck = tmp_path / "deck.txt"
+    deck.write_text("".join(f"1x Unknown {i}\n" for i in many))
+    old = [_row(f"Card {i}", 1, str(i)) for i in many]
+    new = [_row(f"Card {i}", 1, str(i), finish="Cold Foil") for i in many]
+    text = cd.format_comparison(_compare(
+        tmp_path, old, new, deck_paths=[str(deck)],
+        watchlist="\n".join(f"Wanted {i}" for i in many)))
+    swaps = text.split("## Printings swapped")[1]
+    assert swaps.count("\n- ") == 41 and "- …and 5 more" in swaps
+    watched = text.split("## Watchlist")[1].split("## ")[0]
+    assert watched.count("\n- ") == 41 and "- …and 5 more" in watched
+    assert "1 × Unknown 39, and 5 more" in text and "Unknown 40" not in text
