@@ -63,7 +63,7 @@ Fourteen tools are available in Claude once the server is running:
 | `find_song_synergies` | Finds every character that can sing a given song (or a raw cost threshold), split into Singer-keyword discount picks and plain cost-qualifiers. Optionally flags which ones you own. |
 | `filter_collection`   | Filters your collection to cards legal in a given format: `core`, `infinity`, `core_zh`, `core_ja`, or `poorcana`. |
 | `audit_csv`           | Compares an enriched collection against live API data and reports any stale or wrong fields. |
-| `analyze_deck`        | Analyzes a raw deck list (`4x Card Name` per line) for ink curve, inkable split, color split, card types, estimated lore/turn, and Core Constructed legality (60-card min, max 4 copies, ≤2 ink colors, no banned cards). |
+| `analyze_deck`        | Analyzes a raw deck list (`4x Card Name` per line) for ink curve, inkable split, color split, card types, estimated lore/turn, and Core Constructed legality (60-card min, copy limits, ≤2 ink colors, no banned cards, every card Core-legal today). Names it doesn't recognize are listed with suggestions, never swapped for a similar card. |
 | `analyze_game_log`    | Reviews a game from its pasted **duels.ink game log**: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips (missed or unspent ink, questing into a challenge, threats left alive too long, damage-sweeper exposure, ink choice). Pass your deck list or deck file for deck-specific tips. |
 | `what_am_i_missing`   | Compares a deck list against your collection: what you already own, what's missing or short, and a live TCGPlayer cost estimate (via tcgcsv.com) to complete it. |
 | `build_deck`          | Automatically assembles a legal, curve-balanced ~60-card decklist for an ink pair/format, in one of 3 modes: `collection` (only cards you own), `ideal` (best deck regardless of ownership, priced to complete if you pass a collection CSV), or `market` (best deck, fully priced, ignoring ownership). Also builds for `format="coconut"` — Ravensburger's multiplayer singleton beta (up to 3 ink colors, 1 copy of everything except your chosen Coconut's associated character at up to 4). Pass `theme` (a classification like `"princess"`/`"detective"`, or a character name) to build a tribal deck — inks are auto-picked if you omit them — and `include_preview=True` to use cards from an announced set before it's legal. A heuristic curve/keyword-value builder, not a synergy/combo detector. |
@@ -228,9 +228,9 @@ Useful after a new set releases or if a card's data looks wrong. Compares every 
 
 > "Analyze this deck: 4x Goofy - Musketeer, 4x Elsa - Spirit of Winter, ..." (paste a full list, one card per line)
 
-Accepts `4x Card Name` or `4 Card Name`; quantity defaults to 1 if omitted. Lines starting with `#` or `//` are treated as comments.
+Accepts `4x Card Name`, `4 Card Name`, `4× Card Name` or `Card Name x4`; quantity defaults to 1 if omitted. Lines starting with `#` or `//` and section headers such as `Characters (24)` are skipped.
 
-Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, max 4 copies of any card, at most 2 ink colors), and any card names that couldn't be resolved.
+Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, copy limits, at most 2 ink colors, ban list, and whether every card is Core-legal today, naming the ones that aren't), and any card names that weren't recognized, with suggestions.
 
 ### Review a duels.ink game
 

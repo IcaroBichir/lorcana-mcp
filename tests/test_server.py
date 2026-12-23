@@ -394,67 +394,6 @@ def test_filter_collection_matches_by_name(csv_file):
     assert "1 rows skipped" in out
 
 
-# ── lookup_card matching ───────────────────────────────────────────────────────
-
-class TestLookupCardMatching:
-    def _run(self, name, set_name=""):
-        from lorcana_mcp.server import lookup_card
-        cards = _RESOLVE_CARDS + [_lj("Sabotage", None, setCode="12"),
-                                  _lj("The Sabotage Crew", None, setCode="13")]
-        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards), \
-             patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[]), \
-             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
-            return lookup_card(name, set_name)
-
-    def test_exact_name_beats_newer_partial_match(self):
-        assert self._run("sabotage").startswith("**Sabotage**")
-
-    def test_bare_character_returns_newest_and_counts_the_rest(self):
-        out = self._run("Elsa")
-        assert out.startswith("**Elsa - Snow Queen**")
-        assert "1 other version exists" in out
-
-    def test_close_match_is_labelled(self):
-        out = self._run("Goofy - Musketer")
-        assert "closest match" in out.splitlines()[0]
-        assert "**Goofy - Musketeer**" in out
-
-    def test_unknown_name_gives_suggestions_not_a_card(self):
-        out = self._run("Zorp Elsa")
-        assert out.startswith('No card found matching "Zorp Elsa".')
-        assert "Did you mean: Elsa - Snow Queen; Elsa - Spirit of Winter?" in out
-
-
-def test_lookup_card_promo_does_not_take_another_cards_legality():
-    from lorcana_mcp import server
-    promo = _lj("Stitch", "Abomination", setCode="1", number=21, rarity="Special")
-    duels = [_duels("1-21", "Stitch - Carefree Surfer", "core"),
-             _duels("1-125", "Stitch - Abomination", "infinity")]
-    with patch.object(server, "fetch_duels_ink", return_value=duels):
-        out = server._format_card_detail(promo)
-    assert "Legal in: Infinity" in out and "Core EN" not in out
-
-
-# ── filter_collection — duels.ink legality ─────────────────────────────────────
-
-def test_filter_collection_matches_by_name(csv_file):
-    from lorcana_mcp.server import filter_collection
-    path = csv_file([
-        # an old printing of a card reprinted in a Core set, in TCGPlayer spelling
-        {"Set Name": "The First Chapter", "Product Name": "Mama  Imelda", "Number": "130/204",
-         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "2"},
-        {"Set Name": "The First Chapter", "Product Name": "Rotated Out", "Number": "1/204",
-         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "1"},
-        {"Set Name": "Hyperia City", "Product Name": "Ink Drop", "Ink": "", "Add to Quantity": "1"},
-    ])
-    duels = [_duels("10-133", "Mamá Imelda", "core"), _duels("1-1", "Rotated Out", "infinity")]
-    with patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels):
-        out = filter_collection(path, "core")
-    assert "1 unique cards · 2 total copies" in out
-    assert "Rotated Out" not in out
-    assert "1 rows skipped" in out
-
-
 # ── search_cards ────────────────────────────────────────────────────────────────
 
 def _lj_card(name, cost, ctype, color, rarity="Common", setCode="12",
@@ -643,7 +582,7 @@ class TestWhatAmIMissing:
     def test_fully_owned_card_listed_under_already_have(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([{"Product Name": "Goofy - Musketeer", "Add to Quantity": "4"}])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Already have" in result
         assert "Missing or short" not in result
@@ -652,7 +591,7 @@ class TestWhatAmIMissing:
     def test_missing_card_priced_and_totaled(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])  # own nothing
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
              patch("lorcana_mcp.server.cheapest_price_for_card", return_value=2.5):
@@ -665,7 +604,7 @@ class TestWhatAmIMissing:
     def test_unpriceable_card_shows_unknown_price(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
              patch("lorcana_mcp.server.cheapest_price_for_card", return_value=None):
@@ -676,7 +615,7 @@ class TestWhatAmIMissing:
     def test_price_fetch_failure_does_not_crash(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Could not fetch live TCGPlayer prices" in result
@@ -684,7 +623,7 @@ class TestWhatAmIMissing:
     def test_unresolved_card_listed_separately(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=None):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[]):
             result = what_am_i_missing("2x Totally Fake Card", path)
         assert "Unrecognized card names" in result
         assert "2x Totally Fake Card" in result
@@ -694,7 +633,7 @@ class TestWhatAmIMissing:
         path = csv_file([
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "2.50"},
         ])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json") as mock_lj, \
              patch("lorcana_mcp.server.fetch_tcgcsv_prices") as mock_prices:
             result = what_am_i_missing("4x Goofy - Musketeer", path)
@@ -710,7 +649,7 @@ class TestWhatAmIMissing:
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "5.00"},
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "1.25"},
         ])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json") as mock_lj:
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         mock_lj.assert_not_called()
@@ -722,10 +661,8 @@ class TestWhatAmIMissing:
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "2.50"},
         ])
 
-        def fake_search(name, set_name=""):
-            return _wam_card(name)
-
-        with patch("lorcana_mcp.deck.search_card", side_effect=fake_search), \
+        pool = [_wam_card("Goofy - Musketeer"), _wam_card("Elsa - Spirit of Winter")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
              patch("lorcana_mcp.server.cheapest_price_for_card", return_value=1.0):
@@ -750,6 +687,42 @@ def test_audit_csv_missing_file():
 
 
 # ── analyze_deck — empty list (no network needed) ──────────────────────────────
+
+def _analyze(deck_list, duels):
+    from lorcana_mcp.server import analyze_deck
+    pool = [{**_wam_card("Goofy - Musketeer"), "name": "Goofy", "version": "Musketeer"},
+            _wam_card("Dragon Fire"),
+            {**_wam_card("The Glass Slipper"), "maxCopiesInDeck": 2}]
+    fetch = patch("lorcana_mcp.server.fetch_duels_ink",
+                  **({"side_effect": duels} if isinstance(duels, Exception) else {"return_value": duels}))
+    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), fetch:
+        return analyze_deck(deck_list)
+
+
+class TestAnalyzeDeckOutput:
+    _DUELS = [_duels("1-4", "Goofy - Musketeer", "infinity"), _duels("10-133", "Dragon Fire", "core"),
+              _duels("3-1", "The Glass Slipper", "core")]
+
+    def test_names_cards_that_are_not_core_legal(self):
+        out = _analyze("4x Goofy - Musketeer\n4x Dragon Fire", self._DUELS)
+        assert "✗ Every card is Core-legal today — not legal: Goofy - Musketeer" in out
+
+    def test_passes_when_every_card_is_core_legal(self):
+        assert "✓ Every card is Core-legal today" in _analyze("4x Dragon Fire", self._DUELS)
+
+    def test_missing_legality_data_is_not_a_pass(self):
+        for duels in (RuntimeError("down"), []):
+            out = _analyze("4x Dragon Fire", duels)
+            assert "not checked" in out
+            assert "Every card is Core-legal" not in out
+
+    def test_copy_limit_shows_the_cards_own_limit(self):
+        assert "3x The Glass Slipper (max 2)" in _analyze("3x The Glass Slipper", self._DUELS)
+
+    def test_unrecognized_line_shows_suggestion(self):
+        out = _analyze("4x Goofy - Musketer", self._DUELS)
+        assert "4x Goofy - Musketer — Did you mean: Goofy - Musketeer?" in out
+
 
 def test_analyze_deck_empty_list():
     from lorcana_mcp.server import analyze_deck
@@ -838,11 +811,7 @@ class TestBuildDeckIdealMode:
         cards, duels = _bd_abundant_pool()
         path = csv_file([])  # own nothing
 
-        def fake_search(name, set_name=""):
-            return {"fullName": name}
-
-        with patch("lorcana_mcp.deck.search_card", side_effect=fake_search), \
-             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
              patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
              patch("lorcana_mcp.server.cheapest_price_for_card", return_value=1.5):

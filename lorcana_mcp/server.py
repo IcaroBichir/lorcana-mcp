@@ -1235,6 +1235,25 @@ def audit_csv(csv_path: str) -> str:
     return "\n".join(lines)
 
 
+def _unresolved_hint(entry: dict) -> str:
+    """The suggestions to print after an unrecognized deck line, or ""."""
+    hint = _did_you_mean(entry["suggestions"])
+    return f" —{hint}" if hint else ""
+
+
+def _core_legal_line(legality: dict) -> str:
+    """analyze_deck's "is every card Core-legal today" line."""
+    if not legality["core_checked"]:
+        return "? Core-legal cards: not checked (couldn't get duels.ink legality data)"
+    problems = []
+    if legality["not_core_legal"]:
+        problems.append("not legal: " + ", ".join(legality["not_core_legal"]))
+    if legality["core_unknown"]:
+        problems.append("not in the legality data, so not checked: " + ", ".join(legality["core_unknown"]))
+    mark = {True: "✓", False: "✗", None: "?"}[legality["core_legal"]]
+    return f"{mark} Every card is Core-legal today" + (" — " + "; ".join(problems) if problems else "")
+
+
 @mcp.tool()
 def analyze_deck(deck_list: str) -> str:
     """
@@ -1243,26 +1262,28 @@ def analyze_deck(deck_list: str) -> str:
     tool for "is this decklist actually good/legal", independent of what you
     own or can afford.
 
-    Accepts one card per line, e.g. "4x Goofy - Musketeer" or "4 Goofy - Musketeer"
-    (both "4x" and "4 " are accepted; qty is optional and defaults to 1).
-    Lines starting with "#" or "//" are treated as comments and skipped.
+    Accepts one card per line. "4x Goofy - Musketeer", "4 Goofy - Musketeer",
+    "4xGoofy - Musketeer", "4× Goofy - Musketeer" and "Goofy - Musketeer x4" all
+    work; the quantity is optional and defaults to 1. Skips comments ("#" or
+    "//") and section headers such as "Characters (24)".
 
     Reports: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count,
     color split, card type split, an estimated lore-per-turn (sum of Character lore
-    values), a Core Constructed legality check (60-card minimum, max 4 copies of any
-    card, at most 2 ink colors, no cards on the official Core ban list), and any card names that couldn't be resolved.
+    values), a Core Constructed legality check, and any card names that weren't
+    recognized. The legality check covers the 60-card minimum, each card's copy
+    limit (4 unless the card says otherwise), at most 2 ink colors, the official
+    Core ban list, and whether every card is Core-legal today, naming the ones
+    that aren't. If duels.ink's legality data can't be fetched, that last check
+    is reported as not done, never as passed.
 
-    Behavior: card names are matched the same simple way as `lookup_card`
-    (exact, then substring) — not fuzzy-resolved like `resolve_card` — so a
-    typo'd or oddly-abbreviated name lands in the unresolved list rather than
-    being guessed. Unresolved lines are excluded from every stat (curve,
-    color split, lore/turn, legality counts), so a deck list with several
-    unresolved names will under-report its true totals; always check that
-    list before trusting the numbers. The legality check is Core Constructed
-    only — it does not check rotation-group safety (whether the deck's cards
-    survive the *next* rotation) or Infinity/Poorcana rules; for rotation
-    safety, cross-reference the card list against `search_cards` filtered by
-    set, or build fresh via `build_deck(rotation_safe=True)`.
+    Behavior: a line counts only if it is a card's exact full name (case,
+    accents and punctuation don't matter), or a character name that belongs to
+    a single card. Anything else is listed as unrecognized with up to 3
+    suggestions, never swapped for a similar card. Unrecognized lines count
+    toward the card total but not toward any other stat or check, so fix them
+    before trusting the numbers. The check is Core only and doesn't say whether
+    cards survive the *next* rotation; for that, build with
+    `build_deck(rotation_safe=True)`.
 
     Usage guidelines: use this on a decklist you already have — hand-written,
     pasted from elsewhere, or `build_deck`'s output — to sanity-check curve
@@ -1273,7 +1294,11 @@ def analyze_deck(deck_list: str) -> str:
     Args:
         deck_list: Raw deck list text, one card per line.
     """
-    result = _analyze_deck(deck_list)
+    try:
+        duels_lookup = build_duels_lookup(fetch_duels_ink())
+    except Exception:
+        duels_lookup = None
+    result = _analyze_deck(deck_list, duels_lookup)
 
     if result["total_cards"] == 0:
         return "No cards found in deck list. Expected one card per line, e.g. \"4x Goofy - Musketeer\"."
@@ -1291,15 +1316,21 @@ def analyze_deck(deck_list: str) -> str:
     legality = result["legality"]
     legality_lines = [
         f"  {'✓' if legality['min_60_cards'] else '✗'} Minimum 60 cards ({result['total_cards']} total)",
-        f"  {'✓' if legality['max_4_copies'] else '✗'} Max 4 copies per card"
+        f"  {'✓' if legality['max_4_copies'] else '✗'} Copy limits (4 per card unless the card says otherwise)"
         + ("" if legality["max_4_copies"] else
-           " — over limit: " + ", ".join(f"{n}x {c}" for c, n in legality["over_limit_cards"])),
+           " — over limit: " + ", ".join(
+               f"{n}x {c} (max {legality['copy_limits'][c]})" for c, n in legality["over_limit_cards"])),
         f"  {'✓' if legality['two_ink_colors_or_fewer'] else '✗'} At most 2 ink colors"
         + f" (used: {', '.join(legality['ink_colors_used']) or '—'})",
         f"  {'✓' if legality['no_banned_cards'] else '✗'} No banned cards"
         + ("" if legality["no_banned_cards"] else
            " — banned: " + ", ".join(legality["banned_cards"])),
+        "  " + _core_legal_line(legality),
     ]
+    if result["unresolved"]:
+        legality_lines.append(
+            f"  ? {len(result['unresolved'])} unrecognized name(s) below: only counted in the card total"
+        )
 
     lines = [
         f"**Deck analysis** — {result['total_cards']} cards ({result['unique_cards']} unique)\n",
@@ -1316,8 +1347,8 @@ def analyze_deck(deck_list: str) -> str:
 
     if result["unresolved"]:
         lines.append(
-            "\nUnrecognized card names (excluded from stats above):\n" +
-            "\n".join(f"  {u['qty']}x {u['name']}" for u in result["unresolved"])
+            "\nUnrecognized card names (counted in the card total only):\n" +
+            "\n".join(f"  {u['qty']}x {u['name']}{_unresolved_hint(u)}" for u in result["unresolved"])
         )
 
     return "\n".join(lines)
@@ -1332,12 +1363,10 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     at ownership.
 
     Cross-references a raw deck list (same format as `analyze_deck`: `4x Card
-    Name` per line) against an enriched collection CSV. Card names are matched
-    the same simple exact-then-substring way as `lookup_card` (not fuzzy like
-    `resolve_card`); a name that doesn't resolve is dropped from the "Already
-    have"/"Missing" tallies and listed separately under an "unresolved" section
-    instead of being silently skipped — check that section if the totals look
-    short. For every card you're short on, price comes first from the CSV's
+    Name` per line) against an enriched collection CSV. Names must be exact, as
+    in `analyze_deck` (case, accents and punctuation don't matter, so TCGPlayer
+    spellings match). Anything else is listed under "Unrecognized card names"
+    with suggestions and left out of the tallies. For every card you're short on, price comes first from the CSV's
     own TCG Market Price if you already own at least one printing (no network
     needed); only cards you own zero copies of fall back to a live TCGPlayer
     lookup via tcgcsv.com for the cheapest printing across all sets/rarities
@@ -1410,7 +1439,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     if result["unresolved"]:
         lines.append("### Unrecognized card names")
         for u in result["unresolved"]:
-            lines.append(f"- {u['qty']}x {u['name']}")
+            lines.append(f"- {u['qty']}x {u['name']}{_unresolved_hint(u)}")
 
     return "\n".join(lines)
 
