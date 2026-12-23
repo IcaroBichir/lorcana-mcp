@@ -58,7 +58,7 @@ Every copy in a list is in exactly one column:
 
 If a listed deck needs more copies than its owner has, the other person's spare copies are set aside for it, and they aren't offered again. The reply says how many.
 
-A deck you share with the lender should be listed on one side only. If a deck on each side shares 40 or more cards, the reply starts with a warning, because counting it twice can change the ranking.
+A deck you share with the lender should be listed on one side only. If two deck files share 40 or more cards, the reply starts with a warning, because counting one deck twice can change the ranking.
 
 ## Order and grouping
 

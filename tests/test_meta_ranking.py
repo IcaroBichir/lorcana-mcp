@@ -252,6 +252,31 @@ class TestTool:
             lender_csv=world.collection(deck, "theirs.csv"), lender_deck_paths=[world.deck(deck, "b.md")])
         assert "Check this first:** a.md and b.md share 60 cards" in result
 
+    def test_warns_about_two_versions_of_a_deck_on_one_side(self, world):
+        decks = [world.deck({n: 2 for n in _STEEL[:k]}, f"v{k}.md") for k in (30, 25)]
+        result = mr.rank_meta_decks(world.collection({_STEEL[0]: 1}), keep_deck_paths=decks)
+        assert "v30.md and v25.md share 50 cards" in result
+
+    def test_says_when_no_decks_were_given(self, world):
+        mine, theirs = world.collection({_STEEL[0]: 1}), world.collection({_STEEL[1]: 1}, "theirs.csv")
+        no_keep, no_lender = "No decks to keep were given", "No lender decks were given"
+        alone = mr.rank_meta_decks(mine)
+        assert no_keep in alone and no_lender not in alone
+        assert no_lender in mr.rank_meta_decks(mine, lender_csv=theirs)
+        deck = world.deck({_STEEL[0]: 1})
+        both = mr.rank_meta_decks(mine, keep_deck_paths=[deck], lender_csv=theirs, lender_deck_paths=[deck])
+        assert no_keep not in both and no_lender not in both
+
+    def test_a_file_given_twice_counts_once(self, world):
+        path = world.deck({_STEEL[0]: 1})
+        (world.folder / "sub").mkdir()
+        assert len(mr.load_deck_files([path, path, str(world.folder / "sub" / ".." / "deck.md")])) == 1
+
+    def test_unknown_cards_in_a_kept_deck_are_named(self, world):
+        deck = world.deck({_STEEL[0]: 1, "Dumbo": 3})
+        result = mr.rank_meta_decks(world.collection({_STEEL[0]: 1}), keep_deck_paths=[deck])
+        assert "Unknown cards in deck.md, so not set aside: 3x Dumbo." in result
+
     def test_unidentified_cards_are_reported_and_never_priced(self, world):
         world.events["new-cup"]["decklists"] = [_entry("1st — Ann", [*_lines(_STEEL[:28]), "4x Dumbo"])]
         result = mr.rank_meta_decks(world.collection({n: 2 for n in _STEEL}))

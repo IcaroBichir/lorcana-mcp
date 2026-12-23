@@ -15,6 +15,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import combinations
 from pathlib import Path
 
 from .api import build_duels_lookup, card_key, fetch_duels_ink, fetch_lorcana_sets
@@ -153,9 +154,9 @@ class Pool:
 
 
 def load_deck_files(paths: list[str]) -> list[DeckFile]:
-    """The deck in each file. A path given twice counts once."""
+    """The deck in each file. A file given twice counts once, however its path is spelled."""
     decks = []
-    for path in dict.fromkeys(str(Path(p).expanduser()) for p in paths if p.strip()):
+    for path in dict.fromkeys(str(Path(p).expanduser().resolve()) for p in paths if p.strip()):
         try:
             deck = analyze_deck(read_deck_file(path))
         except (OSError, UnicodeDecodeError) as e:
@@ -167,10 +168,9 @@ def load_deck_files(paths: list[str]) -> list[DeckFile]:
     return decks
 
 
-def look_alikes(keep: list[DeckFile], lender: list[DeckFile]) -> list[tuple[DeckFile, DeckFile, int]]:
-    """(keep deck, lender deck, shared cards) for decks that may be one physical
-    deck with a file on each side."""
-    pairs = [(mine, theirs, (mine.cards & theirs.cards).total()) for mine in keep for theirs in lender]
+def look_alikes(decks: list[DeckFile]) -> list[tuple[DeckFile, DeckFile, int]]:
+    """(deck, deck, shared cards) for files that may be one physical deck."""
+    pairs = [(a, b, (a.cards & b.cards).total()) for a, b in combinations(decks, 2)]
     return [pair for pair in pairs if pair[2] >= SIMILAR_CARDS]
 
 
@@ -434,13 +434,14 @@ def _names(decks: list[DeckFile]) -> str:
     return ", ".join(Path(d.path).name for d in decks)
 
 
-def _pool_notes(keep: list[DeckFile], lender: list[DeckFile], pool: Pool) -> list[str]:
+def _pool_notes(keep: list[DeckFile], lender: list[DeckFile], pool: Pool, has_lender: bool) -> list[str]:
     """Which decks were left whole, and what that assumed."""
-    notes = []
-    if keep:
-        notes.append(f"Your decks left whole: {_names(keep)}.")
+    notes = [f"Your decks left whole: {_names(keep)}." if keep else
+             "No decks to keep were given, so cards in your built decks count as free."]
     if lender:
         notes.append(f"Lender decks left whole: {_names(lender)}.")
+    elif has_lender:
+        notes.append("No lender decks were given, so every copy the lender owns counts as spare.")
     if pool.borrowed or pool.lent:
         notes.append("Set aside to complete those decks, because they need more copies than their owner has: "
                      f"{sum(pool.borrowed.values())} of the lender's for your decks, "
@@ -450,11 +451,11 @@ def _pool_notes(keep: list[DeckFile], lender: list[DeckFile], pool: Pool) -> lis
     return notes
 
 
-def _shared_deck_warnings(keep: list[DeckFile], lender: list[DeckFile]) -> list[str]:
-    return [f"**Check this first:** {_names([mine])} and {_names([theirs])} share {shared} cards and were counted "
+def _shared_deck_warnings(decks: list[DeckFile]) -> list[str]:
+    return [f"**Check this first:** {_names([a])} and {_names([b])} share {shared} cards and were counted "
             "as two decks. If they are one physical deck, run this again with only one of the files; "
             "the ranking can change."
-            for mine, theirs, shared in look_alikes(keep, lender)]
+            for a, b, shared in look_alikes(decks)]
 
 
 def _scope(event: str, events: list[str], lists: int, skipped: int, inks: set[str]) -> str:
@@ -483,7 +484,7 @@ def _run(collection_csv: str, event: str, ink_colors: str, keep_deck_paths: list
     if not lists:
         raise RankingError(f"No complete list to compare. {scope}")
     ranked, priced = rank_lists(lists, pool, owned_prices)
-    notes = _pool_notes(keep, lender, pool)
+    notes = _pool_notes(keep, lender, pool, bool(lender_owned))
     if max_cost >= 0:
         notes.append(f"Only lists that cost ${max_cost:.2f} or less to finish. Unpriced cards "
                      "aren't counted, so a list with some may cost more.")
@@ -495,7 +496,7 @@ def _run(collection_csv: str, event: str, ink_colors: str, keep_deck_paths: list
     shown = picked[:max(limit, 1)]
     if len(shown) < len(picked):
         notes.append(f"{len(picked) - len(shown)} more deck(s) not shown; raise `limit` to see them.")
-    return format_ranking(shown, scope, priced, notes, _shared_deck_warnings(keep, lender))
+    return format_ranking(shown, scope, priced, notes, _shared_deck_warnings(keep + lender))
 
 
 def rank_meta_decks(collection_csv: str, event: str = "", ink_colors: str = "",
@@ -511,8 +512,8 @@ def rank_meta_decks(collection_csv: str, event: str = "", ink_colors: str = "",
     as one row. The top deck gets a shopping list, each card at its cheapest
     exact TCGplayer printing. Writes no files.
 
-    Ask which decks the user wants to keep built, and pass their files:
-    otherwise cards already in those decks count as free.
+    Ask which decks the user (and the lender) want to keep built, and pass
+    their files: otherwise cards already in those decks count as free.
 
     Args:
         collection_csv: Absolute path to the collection CSV (TCGPlayer export, raw or enriched).
