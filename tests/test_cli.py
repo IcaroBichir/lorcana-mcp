@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from click.testing import CliRunner
 
 from lorcana_mcp.__main__ import cli
@@ -38,3 +39,13 @@ def test_registry_entry_tells_clients_to_pass_serve():
     package = server["packages"][0]
     assert package["packageArguments"] == [{"type": "positional", "value": "serve"}]
     assert not {"runtime", "command", "installInstructions"} & package.keys()
+
+
+@pytest.mark.parametrize("is_terminal", [True, False])
+def test_waiting_note_only_in_a_terminal_and_only_on_stderr(is_terminal):
+    with patch("lorcana_mcp.server.main") as main, \
+         patch("lorcana_mcp.__main__._stdin_is_terminal", return_value=is_terminal):
+        result = CliRunner().invoke(cli, [])
+    assert ("waiting for an MCP client" in result.stderr) is is_terminal
+    assert result.stdout == ""
+    main.assert_called_once_with()
