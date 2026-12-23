@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from .api import _card_colors, dedupe_by_full_name, filter_by_format, is_song, singer_value
+from .api import _card_colors, card_full_name, filter_by_format, is_banned, is_song, singer_value
 from .names import name_key
 
 # ── Candidate pool ───────────────────────────────────────────────────────────
@@ -95,6 +95,15 @@ def _color_subset_ok(card: dict, allowed: set[str]) -> bool:
     return bool(card_colors) and card_colors <= allowed
 
 
+def _one_printing_per_name(cards: list[dict]) -> list[dict]:
+    """One printing per card name: the first non-promo one (rarity "Special"
+    marks a promo), else the first promo."""
+    chosen: dict[str, dict] = {}
+    for card in sorted(cards, key=lambda c: c.get("rarity") == "Special"):
+        chosen.setdefault(name_key(card_full_name(card)), card)
+    return list(chosen.values())
+
+
 def build_candidate_pool(
     lj_cards: list[dict],
     ink_colors: list[str],
@@ -104,26 +113,32 @@ def build_candidate_pool(
     owned_counts: dict[str, int] | None = None,
     preview_codes: set[str] | None = None,
 ) -> list[dict]:
-    """Assemble the legal candidate pool for deck building: dedupe alt-art
-    duplicates, restrict to cards whose full color set fits within
-    `ink_colors`, restrict to format-legal cards, optionally restrict to a
-    rotation-safe set-code allowlist, and optionally (collection mode) drop
-    any card owned zero copies. Per-card copy caps are applied later, during
-    allocation — this only decides inclusion. Cards from `preview_codes`
-    sets (see preview_set_codes) skip the format check, since no format
+    """Assemble the legal candidate pool for deck building: restrict to cards
+    whose full color set fits within `ink_colors`, restrict to format-legal
+    printings, optionally restrict to a rotation-safe set-code allowlist,
+    then keep one printing per name, and optionally (collection mode) drop
+    any card owned zero copies. Filtering runs before the dedupe so that any
+    qualifying reprint counts (e.g. an Uncommon reprint of a Rare, for
+    Poorcana). Per-card copy caps are applied later, during allocation — this
+    only decides inclusion. Cards from `preview_codes` sets (see preview_set_codes) skip the format check, since no format
     lists them as legal before release, and always count as rotation-safe —
     an upcoming set is by construction in the newest rotation group."""
     allowed = {c.strip().lower() for c in ink_colors}
     preview_codes = preview_codes or set()
-    pool = dedupe_by_full_name(lj_cards)
-    pool = [c for c in pool if _color_subset_ok(c, allowed)]
-    preview = [c for c in pool if str(c.get("setCode")) in preview_codes]
+    pool = [c for c in lj_cards if _color_subset_ok(c, allowed)]
+    preview = [
+        c for c in pool
+        if str(c.get("setCode")) in preview_codes and not is_banned(card_full_name(c), fmt)
+    ]
     pool = filter_by_format(
         [c for c in pool if str(c.get("setCode")) not in preview_codes], fmt, duels_lookup,
     )
     if rotation_safe_codes is not None:
         pool = [c for c in pool if str(c.get("setCode")) in rotation_safe_codes]
-    pool += preview
+    # Legal printings first, so a card is only marked preview if it has no other.
+    pool = _one_printing_per_name(pool)
+    names = {name_key(card_full_name(c)) for c in pool}
+    pool += [c for c in _one_printing_per_name(preview) if name_key(card_full_name(c)) not in names]
     if owned_counts is not None:
         pool = [c for c in pool if owned_counts.get((c.get("fullName") or "").lower(), 0) > 0]
     return pool

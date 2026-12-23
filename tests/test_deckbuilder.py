@@ -788,3 +788,29 @@ class TestCoconutTagTable:
         other = _card("Other", 2, "Character", ["Amethyst"])
         bonus = compute_coconut_synergy([user, other], _coconut("Dumbo", "Something Else"))
         assert list(bonus) == ["User"]
+
+
+class TestCandidatePoolPrintings:
+    def _printing(self, set_code, rarity, number=1):
+        card = _card("Reprinted Card", 2, "Character", ["Amber"])
+        card.update(setCode=set_code, rarity=rarity, number=number)
+        return card
+
+    def test_lower_rarity_reprint_counts_for_poorcana(self):
+        cards = [self._printing("1", "Rare"), self._printing("9", "Uncommon")]
+        pool = build_candidate_pool(cards, ["Amber"], "poorcana")
+        assert [c["setCode"] for c in pool] == ["9"]
+
+    def test_non_promo_printing_represents_the_card(self):
+        cards = [self._printing("9", "Special", 1), self._printing("9", "Common", 2)]
+        lookup = {("9", 1): _duels_entry(), ("9", 2): _duels_entry()}
+        pool = build_candidate_pool(cards, ["Amber"], "core", duels_lookup=lookup)
+        assert [c["rarity"] for c in pool] == ["Common"]
+
+    def test_reprint_in_a_rotation_safe_set_counts(self):
+        cards = [self._printing("9", "Common"), self._printing("13", "Common")]
+        lookup = {("9", 1): _duels_entry(), ("13", 1): _duels_entry()}
+        pool = build_candidate_pool(
+            cards, ["Amber"], "core", duels_lookup=lookup, rotation_safe_codes={"13"},
+        )
+        assert [c["setCode"] for c in pool] == ["13"]
