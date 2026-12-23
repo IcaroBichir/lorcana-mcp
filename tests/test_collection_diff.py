@@ -384,3 +384,17 @@ def test_a_deck_with_no_recognized_line_only_lists_those_lines(tmp_path):
     section = text.split("### deck.txt")[1]
     assert "- Lines not recognized: 4 × Not A Card" in section
     assert "0 of 0" not in section and "Nothing missing" not in section
+
+
+@pytest.mark.parametrize("written, names", [
+    ("Elsa, Anna", ["Elsa", "Anna"]),
+    ("1. Elsa\n2) Anna - Ice Breaker", ["Elsa", "Anna - Ice Breaker"]),
+    ("Elsa, Anna - Ice Breaker, Elza", ["Elsa", "Anna - Ice Breaker", "Elza"]),
+    ("Malicious, Mean, and Scary, Elsa", ["Malicious, Mean, and Scary", "Elsa"]),
+    ("Nobody, Nothing", ["Nobody, Nothing"]),
+])
+def test_watchlist_accepts_commas_and_numbering(monkeypatch, written, names):
+    cards = _CARDS + [{"fullName": "Malicious, Mean, and Scary", "name": "Malicious, Mean, and Scary",
+                       "setCode": "11", "number": 9}]
+    monkeypatch.setattr("lorcana_mcp.api.fetch_lorcana_json", lambda: cards)
+    assert cd.read_watchlist(written) == names

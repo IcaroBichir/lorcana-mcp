@@ -74,7 +74,7 @@ _TCGplayer market price (via tcgcsv.com), cheapest printing of each card — a d
 |---|---|
 | `old_csv`, `new_csv` | The two collection files. Enriched ones are best; a raw TCGPlayer export also works, with a warning. |
 | `deck_paths` | Optional deck files. For each: the missing copies the new export fills, any it no longer covers, what is still missing and its cost. |
-| `watchlist` | Optional card names, one per line: the text itself or a file path. A character name ("Elsa") matches every version you own. |
+| `watchlist` | Optional card names, one per line (commas and "1." numbering also work): the text itself or a file path. A character name ("Elsa") matches every version you own. |
 
 ## How it counts
 

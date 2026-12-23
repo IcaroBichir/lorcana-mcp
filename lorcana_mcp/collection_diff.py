@@ -25,6 +25,7 @@ _ENRICHED = ("Card Type", "Ink Cost")
 #: two exports of one collection.
 _SAME_COLLECTION = 0.8
 _THOUSANDS_RE = re.compile(r"\d{1,3}(,\d{3})+")
+_NUMBERING_RE = re.compile(r"(?m)^\s*\d+[.)]\s+")  # "1. Elsa", "2) Anna"
 _TOP_VALUE = 10
 _MAX_LINES = 40  # per list in the reply
 
@@ -309,6 +310,27 @@ def _is_file(text: str) -> bool:
         return False
 
 
+def _is_known_name(text: str) -> bool:
+    return is_card_name(text) or bool(card_index().versions(text))
+
+
+def _split_commas(line: str) -> list[str]:
+    """The names in "Elsa, Anna". Some card names have commas, so the longest
+    run that is a known name wins; a line with no known name stays whole."""
+    if "," not in line or _is_known_name(line):
+        return [line]
+    parts = [p.strip() for p in line.split(",") if p.strip()]
+    names, known, start = [], False, 0
+    while start < len(parts):
+        end = next((e for e in range(len(parts), start, -1)
+                    if _is_known_name(", ".join(parts[start:e]))), None)
+        known = known or end is not None
+        end = end or start + 1
+        names.append(", ".join(parts[start:end]))
+        start = end
+    return names if known else [line]
+
+
 def read_watchlist(watchlist: str) -> list[str]:
     """Card names from a file path, or from the text itself (one per line)."""
     text = watchlist
@@ -320,11 +342,13 @@ def read_watchlist(watchlist: str) -> list[str]:
             raise CompareError(f"Could not read the watchlist: {e}") from None
     elif single and ("/" in watchlist or watchlist.strip().lower().endswith((".txt", ".md", ".csv"))):
         raise CompareError(f"Watchlist file not found: {watchlist.strip()}")
+    text = _NUMBERING_RE.sub("", text)
     try:
-        parsed = parse_deck_list(text, is_card_name)
+        names = [part for _, name in parse_deck_list(text, is_card_name)
+                 for part in _split_commas(name)]
     except Exception:  # no card data: take the lines as they are
-        parsed = parse_deck_list(text)
-    return list(dict.fromkeys(name for _, name in parsed))
+        names = [name for _, name in parse_deck_list(text)]
+    return list(dict.fromkeys(names))
 
 
 def _suggestions(name: str) -> list[str] | None:
@@ -595,9 +619,9 @@ def register(mcp) -> None:
             deck_paths: Deck files (.md/.txt with "4x Card Name" lines). For each:
                         which missing copies the new cards fill, what is still
                         missing and its cost.
-            watchlist: Cards you hoped to get, one name per line: the text itself
-                       or the path of a file. A character name matches every
-                       version.
+            watchlist: Cards you hoped to get, one name per line (commas and "1."
+                       numbering also work): the text itself or the path of a
+                       file. A character name matches every version.
         """
         try:
             return format_comparison(compare_collections(old_csv, new_csv, deck_paths, watchlist))
