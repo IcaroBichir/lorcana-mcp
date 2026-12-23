@@ -307,3 +307,8 @@ def test_quest_into_challenge_counts_each_lost_copy_once(open_r):
     t = tip(open_r, "Quested into a challenge")
     assert t.startswith("**Quested into a challenge 2×.**")
     assert t.count("T7 Lilo & Stitch") == t.count("T11 Lilo & Stitch") == 1
+
+
+def test_no_missed_ink_tip_on_the_winning_turn(open_r):
+    t = tip(open_r, "Missed ink drops")
+    assert "T9 " in t and "T13" not in t

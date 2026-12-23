@@ -682,7 +682,8 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     last_turn = s.turns[-1].number if s.turns else 0
     for t in you_turns:
         hand = t.hand_after or Counter()
-        if not t.inked:
+        won_now = s.winner == YOU and t.number == last_turn
+        if not t.inked and not won_now:
             inkables = [n for n in hand if inkable(n)]
             needs_more = [n for n in hand if isinstance(cost(n), int) and cost(n) > t.ink_after]
             if inkables and (t.ink_after < 5 or needs_more):
