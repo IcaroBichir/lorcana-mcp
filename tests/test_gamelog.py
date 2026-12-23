@@ -1,16 +1,19 @@
 """Tests for gamelog.py: duels.ink game-log parsing and review tips.
 
-Fixtures are two real duels.ink logs: a win copied with line breaks, and a
-loss whose copy lost every line break (one long line). Card data comes from
-a small JSON snapshot, so no network is needed.
+Fixtures are three real duels.ink logs: a win copied with line breaks, a loss
+whose copy lost every line break (one long line), and a win that shows both
+hands. Card data comes from a small JSON snapshot or the one bundled with the
+package, so no network is needed.
 """
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
 import pytest
 
+import lorcana_mcp
 from lorcana_mcp.gamelog import (
     OPP, YOU, analyze_game_log, format_game_review, read_deck_file,
     split_card_list, split_log_lines,
@@ -32,6 +35,37 @@ def win_log():
 @pytest.fixture(scope="module")
 def loss_log():
     return (FIX / "duels_log_loss_oneline.txt").read_text()
+
+
+@pytest.fixture(scope="module")
+def all_cards():
+    """Every card, from the offline snapshot shipped with the package."""
+    path = Path(lorcana_mcp.__file__).parent / "data" / "allcards_fallback.json.gz"
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return {c["fullName"]: c for c in json.load(f)["cards"]}
+
+
+@pytest.fixture(scope="module")
+def open_log():
+    return (FIX / "duels_log_open_hands_you.txt").read_text()
+
+
+@pytest.fixture(scope="module")
+def open_r(open_log, all_cards):
+    return analyze_game_log(open_log, card_index=all_cards)
+
+
+def turn(r, number):
+    return next(t for t in r["turns"] if t.number == number)
+
+
+def tip(r, start):
+    return next((t for t in r["tips"] if t.startswith(f"**{start}")), "")
+
+
+def replay(cards, *events, side="Your"):
+    """Analyze a one-turn log made of the given event lines."""
+    return analyze_game_log("\n".join(["--- Turn 1 ---", f"{side} turn begins", *events]), card_index=cards)
 
 
 class TestSplitting:
@@ -193,3 +227,18 @@ class TestDeck:
 def test_not_a_log(cards):
     r = analyze_game_log("hello there", card_index=cards)
     assert "error" in r
+
+
+class TestDiscountedShift:
+    def test_paid_ink_and_hand(self, open_r):
+        t5 = turn(open_r, 5)
+        assert ("Lilo & Stitch - Fun-Loving Friends", 2) in t5.played
+        assert sum(p for _, p in t5.played) == t5.ink_after == 3
+        assert t5.hand_after["Lilo & Stitch - Fun-Loving Friends"] == 1
+
+    def test_no_false_ink_choice_tip(self, open_r):
+        assert not tip(open_r, "Ink choice")
+
+    def test_discount_with_a_reason(self, all_cards):
+        r = replay(all_cards, "You shifted Stitch - Rock Star onto Stitch - New Dog (Shift 4 → 3, SOME ABILITY)")
+        assert turn(r, 1).played == [("Stitch - Rock Star", 3)]

@@ -312,8 +312,10 @@ class GameLog:
                 self.cur.played.append((card, paid))
             return
 
-        if m2 := re.match(r"^(You|Opponent) shifted (.+?) onto (.+?) \(Shift (\d+)\)$", line):
+        if m2 := re.match(r"^(You|Opponent) shifted (.+?) onto (.+?) "
+                          r"\((?:\w+ )*Shift (\d+)(?: → (\d+))?(?:, [^)]*)?\)$", line):
             side, card, base = _SIDE[m2.group(1)], m2.group(2), m2.group(3)
+            paid = int(m2.group(5) if m2.group(5) is not None else m2.group(4))
             if side == YOU:
                 self._hand_remove(card)
             if s.board[side][base] > 0:
@@ -321,7 +323,7 @@ class GameLog:
             self._enter_play(side, card)
             s.cause = card
             if self.cur and self.cur.side == side:
-                self.cur.played.append((card, int(m2.group(4))))
+                self.cur.played.append((card, paid))
             return
 
         if m2 := re.match(r"^(You|Opponent) sang (.+?) with (.+)$", line):
