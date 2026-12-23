@@ -65,7 +65,7 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float
     """
     counts: dict[str, int] = {}
     prices: dict[str, float] = {}
-    with open(csv_path, newline="", encoding="utf-8") as f:
+    with open(csv_path, newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             # Quest-only Illumineer's Quest cards (scenario deck, tokens) are
             # never owned for deck building; player-deck reprints count.
@@ -163,11 +163,11 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
     `find_song_synergies`'s `collection_csv` all expect this tool's output,
     not the raw TCGPlayer export).
 
-    Fetches card data from LorcanaJSON (sets 12+) and lorcana-api.com (sets
-    1–11) and adds Ink color, Ink Cost, Card Type, Subtypes, Strength,
-    Willpower, Lore Points, Inkable, Keywords, and Abilities to each row. Both
-    sources are disk-cached 24h, so a second run soon after the first is
-    fast regardless of `cache_path`.
+    Fetches card data from LorcanaJSON for every set (lorcana-api.com is only
+    a fallback for a card LorcanaJSON lacks) and adds Ink color, Ink Cost,
+    Card Type, Subtypes, Strength, Willpower, Lore Points, Inkable, Keywords,
+    and Abilities to each row. Downloads are disk-cached 24h, so a second run
+    soon after the first is fast regardless of `cache_path`.
 
     Behavior: writes two new files next to the input — never modifies
     `input_path` itself — and always reports fill-rate stats per column plus
@@ -176,35 +176,35 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
     "Disney Lorcana Promo Cards") are matched by name against their
     non-promo equivalent for stats, and separately resolved to a
     dreamborn.ink-importable `(Set Number, Card Number)` row when this
-    server's built-in promo table covers that card; promos it doesn't
-    recognize are listed for manual entry rather than guessed. Illumineer's
+    server's built-in promo table covers that card. Any owned row that can't
+    go into the dreamborn file is listed for manual entry rather than guessed
+    or dropped silently. Illumineer's
     Quest rows (co-op box cards, set "Illumineer's Quest: ...") are listed in
     their own table. Player-deck cards (incl. the alt-art foils) are reprints:
     they get the regular printing's data, count as normal legal copies, and go
     into the dreamborn file under the set/number printed on the card. Scenario/villain deck cards, Vinelings and
     tokens have no regular printing: they're classified quest-only (blank card
     data, never owned or legal in Core, Infinity, Coconut or Poorcana). `cache_path`
-    only skips re-fetching for card names already present in that prior
-    enriched CSV — it does not skip enrichment for new cards in the input.
+    copies the card data of rows already filled in that prior enriched CSV;
+    new cards and rows that were blank there are looked up.
 
-    Writes two output files next to the input:
+    Writes two output files next to the input (an input that is already called
+    enriched_x.csv gives enriched_enriched_x.csv):
       enriched_{filename}  — enriched collection CSV
       dreamborn_{filename} — import-ready CSV for dreamborn.ink
 
     Usage guidelines: run this on every fresh TCGPlayer export before doing
-    anything else with it. Pass `cache_path` pointing at your previous
-    enriched CSV on a re-export to speed things up — otherwise every row
-    re-fetches from the API even for cards you've already enriched before.
-    Use `refresh_prices=True` specifically to bring an existing enriched
-    CSV's prices current without a fresh TCGPlayer export (it only touches
-    the price column, not the card-data columns); leave it off for a
-    same-day fresh export, since the TCGPlayer download already has current
-    prices and refreshing adds an extra tcgcsv.com call per row.
+    anything else with it. `cache_path` is optional and saves little time; leave
+    it out to pick up corrected card data, because it copies the old values,
+    mistakes included. Use `refresh_prices=True` to bring an existing enriched
+    CSV's prices current without a fresh TCGPlayer export. Card data is looked
+    up again too, unless you also pass that same file as `cache_path`. Leave
+    it off for a same-day fresh export, whose prices are already current.
 
     Args:
         input_path: Absolute path to the raw TCGPlayer CSV export.
-        cache_path: Optional path to a previous enriched CSV to speed up re-runs
-                    by skipping API calls for cards already seen.
+        cache_path: Optional path to a previous enriched CSV whose card data is
+                    copied instead of looked up again.
         refresh_prices: If True, overwrite each row's TCG Market Price with a
                         live tcgcsv.com lookup for that exact printing, instead
                         of leaving whatever the raw TCGPlayer export had at
@@ -236,6 +236,16 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
             "| # | Name | Printing | Qty |\n"
             "|---|------|----------|-----|\n" +
             "\n".join(rows)
+        )
+
+    dropped_block = ""
+    if result.get("dreamborn_dropped"):
+        dropped_block = (
+            "\n\nLeft out of the dreamborn file, no usable set or card number (add manually):\n"
+            "| Set | # | Name | Printing | Qty |\n"
+            "|-----|---|------|----------|-----|\n" +
+            "\n".join(f"| {d['set']} | {d['num'] or '—'} | {d['name']} | {d['printing']} | {d['count']} |"
+                      for d in result["dreamborn_dropped"])
         )
 
     quest_block = ""
@@ -273,6 +283,7 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
         f"Fill rates:\n{fill_lines}"
         f"{unmatched_block}"
         f"{promo_block}"
+        f"{dropped_block}"
         f"{quest_block}"
     )
 
@@ -986,7 +997,7 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
         return f'Unknown format "{format}". Valid options: {", ".join(sorted(valid))}.'
 
     try:
-        with open(csv_path, newline="", encoding="utf-8") as f:
+        with open(csv_path, newline="", encoding="utf-8-sig") as f:
             rows = list(csv.DictReader(f))
     except FileNotFoundError as e:
         return f"Error: {e}"
@@ -1041,7 +1052,7 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
     # Group by ink color
     by_ink: dict[str, list] = {}
     for row, qty in legal_rows:
-        ink = row.get("Ink", "Unknown")
+        ink = row.get("Ink", "Unknown").replace(", ", "-")  # "Amber, Steel" in older files
         by_ink.setdefault(ink, []).append((row, qty))
 
     lines = [
@@ -1095,7 +1106,7 @@ def _filter_poorcana(rows: list[dict]) -> str:
 
     by_ink: dict[str, list] = {}
     for row, qty in legal_rows:
-        ink = row.get("Ink", "Unknown")
+        ink = row.get("Ink", "Unknown").replace(", ", "-")  # "Amber, Steel" in older files
         by_ink.setdefault(ink, []).append((row, qty))
 
     lines = [
@@ -1126,33 +1137,29 @@ def _filter_poorcana(rows: list[dict]) -> str:
 @mcp.tool()
 def audit_csv(csv_path: str) -> str:
     """
-    Audit an already-enriched Lorcana collection CSV against live API data and
+    Audit an already-enriched Lorcana collection CSV against current card data and
     report exactly which fields drifted from the current source of truth —
     a correctness check on data already in the CSV, not a re-enrichment.
 
     Checks Ink color, Ink Cost, Card Type, Subtypes, Inkable, and stats
-    (Strength / Willpower / Lore Points) for every non-promo card, one live
-    API call per unique card. Promo rows are always skipped entirely (counted
-    separately as "promos skipped") since there's no reliable live source to
-    diff a promo printing against. Ability/Keyword text is not checked — only
-    the structured fields above.
+    (Strength / Willpower / Lore Points) for every non-promo card against
+    LorcanaJSON, the same way `enrich_csv` fills them. Promo and Illumineer's
+    Quest rows are skipped (counted as "promos skipped"). Ability/Keyword text
+    is not checked — only the structured fields above.
 
-    Behavior: reports every field-level mismatch as `"csv_value" →
-    "api_value"`, grouped by card. One known, harmless false-positive class:
-    Subtypes differences that are purely separator/ordering (e.g.
-    `"Storyborn/Ally/Toy"` vs `"Storyborn, Ally, Toy"`) — same data, different
-    formatting convention, most common in newer sets. Skim for those before
-    treating every reported line as a real error. A completely clean CSV
-    returns a one-line "no discrepancies found" summary instead of an empty
-    list.
+    Behavior: reports every field-level mismatch, blank fields included, as
+    `"csv_value" → "api_value"`, grouped by card, and lists cards it found no
+    data for. A CSV enriched by an older version can also show harmless
+    formatting differences: Subtypes separators (`"Storyborn/Ally/Toy"` vs
+    `"Storyborn, Ally, Toy"`) and dual ink (`"Amber, Ruby"` vs `"Amber-Ruby"`).
+    A clean CSV returns a short "no discrepancies found" summary.
 
     Usage guidelines: run this after a new set releases, after any manual CSV
-    edits, or whenever enrichment output looks suspicious — not as a routine
-    step after every `enrich_csv` call, since it re-fetches from the live API
-    per unique card and adds real latency on a large collection. If it turns
-    up genuine (non-Subtypes-formatting) discrepancies, the fix is to re-run
-    `enrich_csv`, not to hand-edit the CSV — this tool only reports drift, it
-    does not write any changes back to the file.
+    edits, or whenever enrichment output looks suspicious. Running it right
+    after `enrich_csv` finds nothing new: both read the same card data, one
+    bulk download cached 24h. If it turns up real discrepancies, re-run
+    `enrich_csv` without `cache_path` rather than hand-editing the CSV — this
+    tool only reports drift, it does not write any changes back to the file.
 
     Args:
         csv_path: Absolute path to an enriched Lorcana collection CSV.
@@ -1165,11 +1172,17 @@ def audit_csv(csv_path: str) -> str:
         return f"Audit failed: {e}"
 
     issues = result["issues"]
+    unresolved_block = ""
+    if result["unresolved"]:
+        unresolved_block = "\n\nNo card data found, not checked:\n" + "\n".join(
+            f"  {u}" for u in result["unresolved"]
+        )
 
     if not issues:
         return (
             f"Audit complete — no discrepancies found.\n"
             f"Reviewed {result['reviewed']} cards ({result['skipped_promos']} promos skipped)."
+            f"{unresolved_block}"
         )
 
     lines = [
@@ -1185,7 +1198,7 @@ def audit_csv(csv_path: str) -> str:
             lines.append(f"\n{current_card}")
         lines.append(f"  {issue['field']}: \"{issue['csv_value']}\" → \"{issue['api_value']}\"")
 
-    return "\n".join(lines)
+    return "\n".join(lines) + unresolved_block
 
 
 @mcp.tool()

@@ -268,6 +268,17 @@ def test_enrich_from_lj_song_keeps_reminder_and_effect():
     assert abilities.endswith("Put 1 damage counter on each opposing character.")
 
 
+def test_enrich_from_lj_song_card_type():
+    song = {"type": "Action", "subtypes": ["Song"], "color": "Amber"}
+    assert enrich_from_lj(song)[2] == "Action - Song"
+    assert enrich_from_lj({**song, "subtypes": []})[2] == "Action"
+
+
+def test_dual_ink_has_one_format():
+    assert enrich_from_api({"Color": "Amber, Steel"})[0] == "Amber-Steel"
+    assert enrich_from_lj({"color": "Amber-Steel"})[0] == "Amber-Steel"
+
+
 # ── enrich_from_api ────────────────────────────────────────────────────────────
 
 def test_enrich_from_api_basic():

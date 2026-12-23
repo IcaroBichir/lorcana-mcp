@@ -5,17 +5,49 @@ import csv
 from pathlib import Path
 
 from .api import (
-    ENRICH_FIELDS, OUT_COLS, SETNAME_TO_LJCODE, PROMO_SETCODE, LJ_ONLY_SETS,
+    ENRICH_FIELDS, OUT_COLS, SETNAME_TO_LJCODE, PROMO_SETCODE,
     enrich_from_api, enrich_from_lj, pick_lj_card, load_all_data,
     fetch_tcgcsv_prices, resolve_promo_dreamborn_row, is_quest_set, is_quest_only_row,
-    fetch_lorcana_json,
+    fetch_lorcana_json, fetch_lorcana_sets,
 )
+from .names import name_key, strip_promo_suffix
 
 _BLANK = ("", "", "", "", "", "", "", "", "", "")
 
-SET_NUM = {name: int(code) for name, code in SETNAME_TO_LJCODE.items()}
+PROMO_SET = "Disney Lorcana Promo Cards"
+# Promo products TCGPlayer keeps in sets of their own. Card data is matched by
+# name like any promo, but their dreamborn row isn't known.
+_OTHER_PROMO_SETS = {"Disney100 Promos", "D23 Promos"}
 
 # ── Utilities ──────────────────────────────────────────────────────────────────
+
+def _set_code(set_name: str) -> str | None:
+    """Set number of a regular set, as a string. A set newer than this package
+    is looked up in LorcanaJSON's own set list."""
+    code = SETNAME_TO_LJCODE.get(set_name)
+    if code or not set_name:
+        return code
+    try:
+        sets = fetch_lorcana_sets()
+    except Exception:
+        return None
+    return next((c for c, s in sets.items() if s.get("name") == set_name and c.isdigit()), None)
+
+
+_name_index: tuple[list, dict] = ([], {})
+
+
+def _card_named(name: str, lj_cards: list) -> dict | None:
+    """First LorcanaJSON card with this name, ignoring TCGPlayer's trailing
+    "(...)" note. The index is rebuilt only when the card list changes."""
+    global _name_index
+    if _name_index[0] is not lj_cards:
+        index: dict = {}
+        for c in lj_cards:
+            index.setdefault(name_key(c.get("fullName", "")), c)
+        _name_index = (lj_cards, index)
+    return _name_index[1].get(name_key(strip_promo_suffix(name)))
+
 
 def _num_str(number_field: str) -> str:
     try:
@@ -33,10 +65,14 @@ def _num_int(number_field: str) -> int | None:
 # ── Cache loader (from previous enriched CSV) ──────────────────────────────────
 
 def load_csv_cache(path: str) -> dict:
-    """Load enriched fields from an existing CSV, keyed by (Set Name, num, Product Name)."""
+    """Load enriched fields from an existing CSV, keyed by (Set Name, num, Product Name).
+
+    Rows without card data are left out, so they are looked up again."""
     cache: dict = {}
-    with open(path, newline="", encoding="utf-8") as f:
+    with open(path, newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
+            if not (row.get("Card Type") or "").strip():
+                continue
             num = _num_str(row.get("Number", ""))
             key = (row.get("Set Name", "").strip(), num, row.get("Product Name", "").strip())
             if key not in cache:
@@ -52,7 +88,8 @@ def enrich_csv(
     refresh_prices: bool = False,
 ) -> dict:
     """
-    Enrich a raw TCGPlayer CSV export with card data from both APIs.
+    Enrich a raw TCGPlayer CSV export with LorcanaJSON card data
+    (lorcana-api.com only for cards LorcanaJSON doesn't have).
 
     If refresh_prices is True, each row's "TCG Market Price" is overwritten
     with a live tcgcsv.com lookup keyed by that row's own TCGplayer Id (the
@@ -74,7 +111,7 @@ def enrich_csv(
 
     price_by_pid: dict[int, float] = fetch_tcgcsv_prices() if refresh_prices else {}
 
-    with open(inp, newline="", encoding="utf-8") as f:
+    with open(inp, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
 
     # Determine which rows need fresh API data
@@ -158,6 +195,7 @@ def enrich_csv(
         "unmatched": unmatched,
         "dreamborn_rows": len(dreamborn_rows["rows"]),
         "promo_skipped": dreamborn_rows["promos"],
+        "dreamborn_dropped": dreamborn_rows["dropped"],
         "quest_only": dreamborn_rows["quest"],
         "fill_rates": fill,
         "prices_refreshed": prices_refreshed if refresh_prices else None,
@@ -168,21 +206,24 @@ def _resolve(
     row: dict, set_name: str, num_s: str, num_i: int | None,
     name: str, api_lookup: dict, lj_lookup: dict, lj_cards: list, unmatched: list,
 ) -> tuple:
-    if set_name == "Disney Lorcana Promo Cards":
+    if set_name == PROMO_SET or set_name in _OTHER_PROMO_SETS:
         return _resolve_promo(name, num_i, lj_lookup, lj_cards, unmatched)
 
     if is_quest_set(set_name):
         return _resolve_quest(set_name, num_s, name, lj_cards, unmatched)
 
-    if set_name in LJ_ONLY_SETS or set_name not in SET_NUM:
-        return _resolve_lj_only(set_name, num_s, num_i, name, lj_lookup, unmatched)
-
-    # Sets 1–11: prefer lorcana-api.com, fall back to LorcanaJSON
-    api_card = api_lookup.get((set_name, num_i)) if num_i is not None else None
+    # LorcanaJSON has every set. lorcana-api.com covers sets 1-11 only and has
+    # wrong Inkable flags in several of them, so it's the last resort.
+    candidates = lj_lookup.get((_set_code(set_name), num_i), []) if num_i is not None else []
+    lj_card = pick_lj_card(candidates, name)
+    if lj_card:
+        return enrich_from_lj(lj_card)
+    api_card = api_lookup.get((set_name, num_i))
     if api_card:
         return enrich_from_api(api_card)
 
-    return _resolve_lj_only(set_name, num_s, num_i, name, lj_lookup, unmatched)
+    unmatched.append(f"[{set_name} #{num_s}] {name}")
+    return _BLANK
 
 
 def _resolve_promo(
@@ -194,11 +235,9 @@ def _resolve_promo(
     if sc and num_i is not None:
         candidates = lj_lookup.get((sc, num_i), [])
         candidate = pick_lj_card(candidates, name)
-        if candidate and candidate.get("fullName", "").lower() == name.lower():
+        if candidate and name_key(candidate.get("fullName", "")) == name_key(name):
             lj_card = candidate
-    if not lj_card:
-        matches = [c for c in lj_cards if c.get("fullName", "").lower() == name.lower()]
-        lj_card = matches[0] if matches else None
+    lj_card = lj_card or _card_named(name, lj_cards)
     if lj_card:
         return enrich_from_lj(lj_card)
     unmatched.append(f"[Promo] {name}")
@@ -211,23 +250,10 @@ def _resolve_quest(
     """Illumineer's Quest row: borrow the stats of the regular printing with the
     same full name (the alt-art foils). Quest-only cards with no regular
     printing (bosses, vines) stay blank and are listed as unmatched."""
-    matches = [c for c in lj_cards if c.get("fullName", "").lower() == name.lower()]
-    if matches:
-        return enrich_from_lj(matches[0])
-    unmatched.append(f"[{set_name} #{num_s}] {name} (quest-only card, no regular printing)")
-    return _BLANK
-
-
-def _resolve_lj_only(
-    set_name: str, num_s: str, num_i: int | None,
-    name: str, lj_lookup: dict, unmatched: list,
-) -> tuple:
-    lj_code = SETNAME_TO_LJCODE.get(set_name)
-    candidates = lj_lookup.get((lj_code, num_i), []) if lj_code and num_i is not None else []
-    lj_card = pick_lj_card(candidates, name)
+    lj_card = _card_named(name, lj_cards)
     if lj_card:
         return enrich_from_lj(lj_card)
-    unmatched.append(f"[{set_name} #{num_s}] {name}")
+    unmatched.append(f"[{set_name} #{num_s}] {name} (quest-only card, no regular printing)")
     return _BLANK
 
 
@@ -252,7 +278,7 @@ def _quest_dreamborn_row(name: str, num_str: str, lj_cards: list) -> tuple[int, 
     except ValueError:
         return None
     for c in lj_cards or []:
-        if c.get("fullName", "").lower() == name.lower() and c.get("number") == num:
+        if c.get("number") == num and name_key(c.get("fullName", "")) == name_key(name):
             try:
                 return int(c.get("setCode")), num
             except (TypeError, ValueError):
@@ -261,9 +287,12 @@ def _quest_dreamborn_row(name: str, num_str: str, lj_cards: list) -> tuple[int, 
 
 
 def _build_dreamborn_rows(enriched_rows: list[dict], lj_cards: list | None = None) -> dict:
+    """Import rows, plus every owned row left out of them: `promos` without a
+    known dreamborn row, `quest` cards, and `dropped` for anything else."""
     rows = []
     promos = []
     quest = []
+    dropped = []
     for row in enriched_rows:
         set_name = row.get("Set Name", "").strip()
         num_str = row.get("Number", "").strip().split("/")[0].strip()
@@ -294,10 +323,10 @@ def _build_dreamborn_rows(enriched_rows: list[dict], lj_cards: list | None = Non
                           "dreamborn": f"{db[0]}, {db[1]}" if db else ""})
             continue
 
-        if set_name == "Disney Lorcana Promo Cards":
+        if set_name == PROMO_SET or set_name in _OTHER_PROMO_SETS:
             if count <= 0:
                 continue
-            dreamborn_row = resolve_promo_dreamborn_row(name, num_str)
+            dreamborn_row = resolve_promo_dreamborn_row(name, num_str) if set_name == PROMO_SET else None
             if dreamborn_row is None:
                 promos.append({"num": num_str, "name": name,
                                "printing": printing, "count": count})
@@ -311,37 +340,39 @@ def _build_dreamborn_rows(enriched_rows: list[dict], lj_cards: list | None = Non
             })
             continue
 
-        set_num = SET_NUM.get(set_name)
-        if set_num is None or count <= 0:
+        if count <= 0:
             continue
-        try:
-            card_num = int(num_str)
-        except ValueError:
+        set_code, card_num = _set_code(set_name), _num_int(num_str)
+        if set_code is None or card_num is None:
+            dropped.append({"set": set_name, "num": num_str, "name": name,
+                            "printing": printing, "count": count})
             continue
 
         rows.append({
-            "Set Number": set_num,
+            "Set Number": int(set_code),
             "Card Number": card_num,
             "Variant": "foil" if printing.lower() in ("holofoil", "cold foil") else "normal",
             "Count": count,
         })
-    return {"rows": rows, "promos": promos, "quest": quest}
+    return {"rows": rows, "promos": promos, "quest": quest, "dropped": dropped}
 
 # ── Audit ──────────────────────────────────────────────────────────────────────
 
 def audit_csv(csv_path: str) -> dict:
     """
-    Compare an enriched CSV against live API data and return discrepancies.
+    Compare an enriched CSV against current card data and return discrepancies.
 
-    Returns a dict with keys: reviewed, skipped_promos, issues (list of dicts).
-    Each issue has: card, field, csv_value, api_value.
+    Returns a dict with keys: reviewed, skipped_promos, issues (list of dicts
+    with card, field, csv_value, api_value) and unresolved (cards the current
+    data doesn't have, so nothing could be compared).
     """
-    with open(csv_path, newline="", encoding="utf-8") as f:
+    with open(csv_path, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
 
     api_lookup, lj_lookup, lj_cards = load_all_data()
 
     issues: list[dict] = []
+    unresolved: list[str] = []
     reviewed = 0
     skipped = 0
 
@@ -351,7 +382,7 @@ def audit_csv(csv_path: str) -> dict:
         num_i = _num_int(row.get("Number", ""))
         name = row.get("Product Name", "").strip()
 
-        if set_name == "Disney Lorcana Promo Cards" or is_quest_set(set_name):
+        if set_name == PROMO_SET or set_name in _OTHER_PROMO_SETS or is_quest_set(set_name):
             skipped += 1
             continue
 
@@ -360,7 +391,7 @@ def audit_csv(csv_path: str) -> dict:
         # Get ground truth
         truth_tuple = _resolve(
             row, set_name, num_s, num_i, name,
-            api_lookup, lj_lookup, lj_cards, [],
+            api_lookup, lj_lookup, lj_cards, unresolved,
         )
         if truth_tuple == _BLANK:
             continue
@@ -372,7 +403,7 @@ def audit_csv(csv_path: str) -> dict:
                       "Strength", "Willpower", "Lore Points"):
             csv_val = row.get(field, "").strip()
             api_val = truth.get(field, "").strip()
-            if csv_val and api_val and csv_val != api_val:
+            if csv_val != api_val:
                 issues.append({
                     "card": card_label,
                     "field": field,
@@ -380,4 +411,5 @@ def audit_csv(csv_path: str) -> dict:
                     "api_value": api_val,
                 })
 
-    return {"reviewed": reviewed, "skipped_promos": skipped, "issues": issues}
+    return {"reviewed": reviewed, "skipped_promos": skipped, "issues": issues,
+            "unresolved": unresolved}

@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import cache as _cache
+from .names import name_key, strip_promo_suffix
 
 _FALLBACK_LJ_PATH = Path(__file__).parent / "data" / "allcards_fallback.json.gz"
 _fallback_lj_warned = False
@@ -48,9 +49,6 @@ SETNAME_TO_LJCODE: dict[str, str] = {
 }
 
 LJCODE_TO_SETNAME: dict[str, str] = {v: k for k, v in SETNAME_TO_LJCODE.items()}
-
-# Sets not yet available in lorcana-api.com — use LorcanaJSON only
-LJ_ONLY_SETS = {"Wilds Unknown", "Attack of the Vine!", "Hyperia City"}
 
 # Illumineer's Quest boxes (Deep Trouble, Palace Heist, The Great Hunny Rescue, ...)
 # are co-op products. TCGPlayer lists their cards under their own
@@ -415,12 +413,12 @@ def pick_lj_card(candidates: list, product_name: str) -> dict | None:
         return None
     if len(candidates) == 1:
         return candidates[0]
-    name_lower = product_name.lower()
+    key = name_key(strip_promo_suffix(product_name))
     for c in candidates:
-        if c.get("fullName", "").lower() == name_lower:
+        if name_key(c.get("fullName", "")) == key:
             return c
     for c in candidates:
-        if name_lower.startswith(c.get("name", "").lower()):
+        if key.startswith(name_key(c.get("name", ""))):
             return c
     return candidates[0]
 
@@ -429,7 +427,7 @@ def pick_lj_card(candidates: list, product_name: str) -> dict | None:
 def enrich_from_api(c: dict) -> tuple:
     body = c.get("Body_Text", "")
     return (
-        c.get("Color", ""),
+        c.get("Color", "").replace(", ", "-"),  # dual ink, spelled as LorcanaJSON does
         str(c["Cost"]) if c.get("Cost", "") != "" else "",
         c.get("Type", ""),
         c.get("Classifications", ""),
@@ -442,12 +440,19 @@ def enrich_from_api(c: dict) -> tuple:
     )
 
 
+def _card_type_from_lj(c: dict) -> str:
+    """LorcanaJSON files a Song as an Action with the subtype "Song"."""
+    if c.get("type") == "Action" and "Song" in (c.get("subtypes") or []):
+        return "Action - Song"
+    return c.get("type", "")
+
+
 def enrich_from_lj(c: dict) -> tuple:
     abs_list = c.get("abilities") or []
     return (
         c.get("color", ""),
         str(c["cost"]) if c.get("cost", "") != "" else "",
-        c.get("type", ""),
+        _card_type_from_lj(c),
         ", ".join(c.get("subtypes", [])),
         str(c["strength"]) if c.get("strength", "") != "" else "",
         str(c["willpower"]) if c.get("willpower", "") != "" else "",

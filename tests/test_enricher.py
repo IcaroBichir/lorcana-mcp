@@ -383,3 +383,119 @@ class TestQuestCards:
         counts, _ = _load_collection_csv(str(p))
         assert counts["mr. incredible - super strong"] == 4
         assert "yzma - made by the vine" not in counts
+
+
+# ── enrich_csv / audit_csv — card data sources and edge cases ──────────────────
+
+_LJ = [
+    {"fullName": "Chomp!", "name": "Chomp!", "setCode": "10", "number": 129, "color": "Ruby",
+     "cost": 2, "type": "Action", "subtypes": [], "inkwell": True},
+    {"fullName": "Héctor Rivera - Gone to Pieces", "name": "Héctor Rivera", "setCode": "14",
+     "number": 121, "color": "Emerald", "cost": 3, "type": "Character", "subtypes": ["Storyborn"],
+     "strength": 2, "willpower": 3, "lore": 1, "inkwell": True},
+    {"fullName": "Woody - Jungle Guide", "name": "Woody", "setCode": "12", "number": 24,
+     "color": "Amber", "cost": 5, "type": "Character", "subtypes": ["Toy"],
+     "strength": 1, "willpower": 5, "lore": 2, "inkwell": False},
+]
+# lorcana-api.com really does say Inkable: False for every Whispers in the Well card.
+_API = {("Whispers in the Well", 129): {"Color": "Ruby", "Cost": 2, "Type": "Action", "Inkable": False}}
+
+
+def _raw_row(set_name, number, name, **extra):
+    return {"Product ID": "1", "Set Name": set_name, "Number": number, "Product Name": name,
+            "Printing": "Normal", "Add to Quantity": "1", **extra}
+
+
+def _enrich(tmp_path, rows, encoding="utf-8", **kwargs):
+    from lorcana_mcp.api import build_lj_lookup
+    from lorcana_mcp.enricher import enrich_csv
+    path = tmp_path / "raw.csv"
+    _write_csv(path, rows, _RAW_HEADER, encoding)
+    with patch("lorcana_mcp.enricher.load_all_data", return_value=(_API, build_lj_lookup(_LJ), _LJ)), \
+         patch("lorcana_mcp.enricher.fetch_lorcana_sets",
+               return_value={"15": {"name": "Into the Inkdark"}, "Q1": {"name": "Some Quest"}}):
+        result = enrich_csv(str(path), **kwargs)
+    with open(result["enriched_path"], encoding="utf-8") as f:
+        return result, list(csv.DictReader(f))
+
+
+def _write_csv(path, rows, header, encoding="utf-8"):
+    with open(path, "w", newline="", encoding=encoding) as f:
+        writer = csv.DictWriter(f, fieldnames=header)
+        writer.writeheader()
+        writer.writerows({h: r.get(h, "") for h in header} for r in rows)
+
+
+def _audit(path):
+    from lorcana_mcp.api import build_lj_lookup
+    from lorcana_mcp.enricher import audit_csv
+    with patch("lorcana_mcp.enricher.load_all_data", return_value=(_API, build_lj_lookup(_LJ), _LJ)):
+        return audit_csv(str(path))
+
+
+class TestEnrichCardData:
+    def test_lorcana_json_wins_over_lorcana_api(self, tmp_path):
+        _, rows = _enrich(tmp_path, [_raw_row("Whispers in the Well", "129/204", "Chomp!")])
+        assert rows[0]["Inkable"] == "Yes"
+
+    def test_blank_rows_in_cache_file_are_looked_up_again(self, tmp_path):
+        from lorcana_mcp.api import OUT_COLS
+        row = _raw_row("Hyperia City", "121/204", "Hector Rivera - Gone to Pieces")
+        old = tmp_path / "old.csv"
+        _write_csv(old, [row], OUT_COLS)
+        result, rows = _enrich(tmp_path, [row], cache_path=str(old))
+        assert rows[0]["Card Type"] == "Character"
+        assert result["cache_hits"] == 0
+
+    def test_promo_with_suffix_gets_base_card_data(self, tmp_path):
+        result, rows = _enrich(tmp_path, [_raw_row(
+            "Disney Lorcana Promo Cards", "53", "Woody - Jungle Guide (Store Championship Participant)")])
+        assert rows[0]["Card Type"] == "Character"
+        assert result["unmatched"] == []
+
+    def test_utf8_bom_does_not_blank_the_first_column(self, tmp_path):
+        _, rows = _enrich(tmp_path, [_raw_row("Whispers in the Well", "129/204", "Chomp!",
+                                              **{"Product ID": "650000"})], encoding="utf-8-sig")
+        assert rows[0]["Product ID"] == "650000"
+
+    def test_every_row_left_out_of_dreamborn_is_reported(self, tmp_path):
+        result, _ = _enrich(tmp_path, [
+            _raw_row("Into the Inkdark", "5/204", "New Card"),   # set known only to LorcanaJSON
+            _raw_row("D23 Promos", "1", "Woody - Jungle Guide"),
+            _raw_row("Hyperia City", "", "Ink Drop"),
+            _raw_row("Unknown Set", "7/204", "Mystery"),
+        ])
+        with open(result["dreamborn_path"]) as f:
+            assert [(r["Set Number"], r["Card Number"]) for r in csv.DictReader(f)] == [("15", "5")]
+        assert [p["name"] for p in result["promo_skipped"]] == ["Woody - Jungle Guide"]
+        assert [d["name"] for d in result["dreamborn_dropped"]] == ["Ink Drop", "Mystery"]
+
+
+class TestAudit:
+    def test_reports_wrong_and_blank_fields_and_unresolved_cards(self, tmp_path):
+        from lorcana_mcp.api import OUT_COLS
+        path = tmp_path / "enriched.csv"
+        _write_csv(path, [
+            _raw_row("Whispers in the Well", "129/204", "Chomp!", Ink="Ruby", Inkable="No",
+                     **{"Ink Cost": "2", "Card Type": "Action", "Strength": "0"}),
+            _raw_row("Hyperia City", "121/204", "Hector Rivera - Gone to Pieces"),
+            _raw_row("Hyperia City", "", "Ink Drop"),
+        ], OUT_COLS)
+        result = _audit(path)
+        found = {(i["card"].split("] ")[1], i["field"], i["csv_value"], i["api_value"])
+                 for i in result["issues"]}
+        assert ("Chomp!", "Inkable", "No", "Yes") in found
+        assert ("Chomp!", "Strength", "0", "") in found
+        assert ("Hector Rivera - Gone to Pieces", "Card Type", "", "Character") in found
+        assert result["unresolved"] == ["[Hyperia City #] Ink Drop"]
+
+
+def test_poorcana_groups_old_and_new_dual_ink_spelling_together():
+    out = _filter_poorcana([_row(Ink="Amber, Steel"), _row(Ink="Amber-Steel")])
+    assert out.count("### Amber") == 1
+
+
+def test_pick_lj_card_ignores_accents_at_a_shared_number():
+    from lorcana_mcp.api import pick_lj_card
+    other = {"fullName": "Belle - Always Reading", "name": "Belle"}
+    assert pick_lj_card([other, _LJ[1]], "Hector Rivera - Gone to Pieces") is _LJ[1]

@@ -158,6 +158,8 @@ On re-runs, pass the previous enriched file as a cache to skip already-seen card
 
 > "Enrich /Users/me/Downloads/Lorcana_new.csv using /Users/me/lorcana/enriched_Lorcana_old.csv as cache"
 
+Rows already filled in the old file are copied as they are, so leave the cache out when you want corrected card data after an update.
+
 To refresh prices on demand without re-exporting from TCGPlayer:
 
 > "Re-enrich my collection at /Users/me/lorcana/enriched_Lorcana_063026.csv and refresh prices"
@@ -275,8 +277,8 @@ The enricher adds these 10 columns to the raw TCGPlayer export:
 
 | Source | Sets | Used for |
 |---|---|---|
-| [LorcanaJSON](https://lorcanajson.org) | All sets (1–14+) | Primary source for Set 12+; fallback for 1–11 |
-| [lorcana-api.com](https://lorcana-api.com) | Sets 1–11 | Preferred for Sets 1–11 (richer body text) |
+| [LorcanaJSON](https://lorcanajson.org) | All sets (1–14+) | Card data for every set |
+| [lorcana-api.com](https://lorcana-api.com) | Sets 1–11 | Fallback for a card LorcanaJSON lacks |
 | [duels.ink](https://duels.ink) | All sets | Format legality, card images |
 | [tcgcsv.com](https://tcgcsv.com) | All sets | TCGPlayer market prices (daily mirror) |
 
