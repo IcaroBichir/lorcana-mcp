@@ -242,3 +242,62 @@ class TestDiscountedShift:
     def test_discount_with_a_reason(self, all_cards):
         r = replay(all_cards, "You shifted Stitch - Rock Star onto Stitch - New Dog (Shift 4 → 3, SOME ABILITY)")
         assert turn(r, 1).played == [("Stitch - Rock Star", 3)]
+
+
+class TestUndo:
+    def test_unmarked_undo_drops_the_undone_quests(self, open_r):
+        s = open_r["state"]
+        assert (s.undo_count, s.unmarked_undos) == (1, 1)
+        assert turn(open_r, 7).quests == [("Lilo & Stitch - Fun-Loving Friends", 3)] * 2
+        assert open_r["quests"] == (8, 2)
+        assert sum(g for _, side, _, g in s.quest_log if side == YOU) == 20
+        assert sum(s.quest_lore_by_card[YOU].values()) == 20
+
+    def test_unmarked_undo_restores_everything_after_the_quest(self, all_cards):
+        r = replay(all_cards,
+                   "You quested with Stitch - Rock Star (+3 [LORE], 0 -> 3)",
+                   "You added Smash to ink",
+                   "You played Stitch - New Dog (cost 1)",
+                   "You quested with Stitch - Rock Star (+3 [LORE], 0 -> 3)")
+        s = r["state"]
+        assert turn(r, 1).quests == [("Stitch - Rock Star", 3)]
+        assert turn(r, 1).inked == turn(r, 1).played == []
+        assert s.ink[YOU] == 0 and s.board[YOU]["Stitch - New Dog"] == 0
+
+    @pytest.mark.parametrize("loss", [
+        "Gyro-Evac's ESCAPE each player loses 2 lore",
+        "Gyro-Evac's ESCAPE loses 2 [LORE] (2 -> 0)",
+        "You lost 2 [LORE]",
+        "Gyro-Evac's ESCAPE gives You -2 [LORE] (2 -> 0)",
+    ])
+    def test_lore_lost_to_a_card_is_not_an_undo(self, all_cards, loss):
+        r = replay(all_cards,
+                   "You quested with Stitch - Rock Star (+2 [LORE], 0 -> 2)",
+                   loss,
+                   "You quested with Stitch - New Dog (+1 [LORE], 0 -> 1)")
+        assert len(turn(r, 1).quests) == 2
+        assert r["state"].undo_count == 0
+        assert r["state"].lore[YOU] == 1
+
+    def test_lower_start_lore_without_a_matching_quest_is_not_an_undo(self, all_cards):
+        r = replay(all_cards,
+                   "You quested with Stitch - Rock Star (+3 [LORE], 2 -> 5)",
+                   "You quested with Stitch - New Dog (+1 [LORE], 4 -> 5)")
+        assert len(turn(r, 1).quests) == 2 and r["state"].undo_count == 0
+
+    def test_two_undos_in_a_row(self, all_cards):
+        r = replay(all_cards,
+                   "You added Smash to ink",
+                   "You played Stitch - New Dog (cost 1)",
+                   "You took back their action (free undo)",
+                   "You took back their action (free undo)")
+        assert r["state"].undo_count == 2
+        assert r["state"].ink[YOU] == 0 and turn(r, 1).inked == turn(r, 1).played == []
+
+    def test_undo_never_reaches_into_the_previous_turn(self, all_cards):
+        r = replay(all_cards,
+                   "You added Smash to ink",
+                   "--- Turn 2 ---", "Opponent's turn begins",
+                   "Opponent took back their action (free undo)")
+        assert [t.number for t in r["turns"]] == [1, 2]
+        assert r["state"].ink[YOU] == 1

@@ -136,6 +136,10 @@ class State:
     mulligan: dict = field(default_factory=dict)
     starting_hand: list[str] = field(default_factory=list)
     undo_count: int = 0
+    unmarked_undos: int = 0     # the part of undo_count the log had no line for
+    lore_losses: int = 0        # lines that took lore away so far
+    free_next: set = field(default_factory=set)     # cards an effect is about to play for free
+    hint: dict = field(default_factory=dict)        # card -> side, for the current challenge
     banish_log: list = field(default_factory=list)
     quest_log: list = field(default_factory=list)   # (turn, side, card, gain)
     unparsed: int = 0
@@ -146,6 +150,17 @@ _TOP_ACTION = re.compile(
 )
 
 
+_LORE_LOSS = re.compile(r"\b(?:loses?|lost)\b.*(?:\[LORE\]|\blore\b)", re.I)
+
+
+@dataclass
+class Snapshot:
+    """The game just before one action, for rolling that action back."""
+    state: State
+    side: str
+    quest_from: int | None = None   # the action's start lore, if it was a quest
+
+
 class GameLog:
     """Replays a duels.ink log line by line."""
 
@@ -153,9 +168,7 @@ class GameLog:
         self.lines = lines
         self.cards = cards
         self.s = State()
-        self._snapshot: State | None = None
-        self._free_next: set[str] = set()
-        self._hint: dict = {}
+        self._undo_stack: list[Snapshot] = []   # this turn's actions, oldest first
 
     # helpers
     @property
@@ -188,6 +201,31 @@ class GameLog:
     def _lore_set(self, side: str, new: int) -> None:
         self.s.lore[side] = new
 
+    def _restore(self, index: int, unmarked: bool = False) -> None:
+        """Go back to just before the action at `index` of the undo stack."""
+        undone = self.s.undo_count + 1
+        silent = self.s.unmarked_undos + unmarked
+        self.s = self._undo_stack[index].state
+        self.s.undo_count, self.s.unmarked_undos = undone, silent
+        del self._undo_stack[index:]
+
+    def _rewind_unmarked_undo(self, side: str, start_lore: int) -> None:
+        """Roll back quests the player undid without the log saying so.
+
+        The only trace is that lore jumps back: a new quest starts from the
+        same lore as an earlier quest this turn. Losing lore to a card looks
+        the same, so nothing is rolled back if a loss was logged in between.
+        Anything logged after the undone quest goes with it.
+        """
+        if start_lore >= self.s.lore[side]:
+            return
+        for i in range(len(self._undo_stack) - 1, -1, -1):
+            snap = self._undo_stack[i]
+            if snap.side == side and snap.quest_from == start_lore:
+                if snap.state.lore_losses == self.s.lore_losses:
+                    self._restore(i, unmarked=True)
+                return
+
     def run(self) -> State:
         for line in self.lines:
             self._line(line)
@@ -211,23 +249,26 @@ class GameLog:
 
         m = _TOP_ACTION.match(line)
         if m and " | " not in line:
-            self._hint = {}
-            card = None
+            side = _SIDE[m.group(1)]
+            quest = re.search(r"\[LORE\], (\d+) -> \d+\)$", line) if m.group(2) == "quested" else None
+            quest_from = int(quest.group(1)) if quest else None
+            if quest_from is not None:
+                self._rewind_unmarked_undo(side, quest_from)
+                s = self.s
+            s.hint = {}
             pm = re.match(r"^(?:You|Opponent) played (.+?) \(cost", line)
-            if pm:
-                card = pm.group(1)
-            if not (card and card in self._free_next):
-                self._snapshot = copy.deepcopy(s)
-            if card:
-                self._free_next.discard(card)
+            card = pm.group(1) if pm else None
+            if card not in s.free_next:
+                self._undo_stack.append(Snapshot(copy.deepcopy(s), side, quest_from))
+            s.free_next.discard(card)
 
         if line.startswith("You took back their action") or line.startswith("Opponent took back their action"):
-            if self._snapshot is not None:
-                undo = s.undo_count + 1
-                self.s = copy.deepcopy(self._snapshot)
-                self.s.undo_count = undo
-                self._snapshot = None
+            if self._undo_stack:
+                self._restore(-1)
             return
+
+        if _LORE_LOSS.search(line):
+            s.lore_losses += 1
 
         if m2 := re.match(r"^Your starting hand: (.+)$", line):
             s.starting_hand = split_card_list(m2.group(1), self.cards)
@@ -250,6 +291,7 @@ class GameLog:
             return
         if m2 := re.match(r"^--- Turn (\d+) ---$", line):
             self._close_turn()
+            self._undo_stack.clear()
             s.turns.append(TurnRec(number=int(m2.group(1)), side=YOU))
             s.dmg_source = {}
             return
@@ -354,7 +396,7 @@ class GameLog:
             s.cause = attacker
             s.dmg_source[defender] = attacker
             s.dmg_source[attacker] = defender
-            self._hint = {defender: _other(side), attacker: side}
+            s.hint = {defender: _other(side), attacker: side}
             if self.cur:
                 self.cur.challenges.append({
                     "side": side, "attacker": attacker, "defender": defender,
@@ -370,7 +412,7 @@ class GameLog:
 
         if m2 := re.match(r"^(.+?) was banished(?: \(.*\))?$", line):
             card = m2.group(1)
-            hint = self._hint.get(card)
+            hint = s.hint.get(card)
             active = self.cur.side if self.cur else None
             owner = hint or self._owner_of(card, prefer=_other(active) if active else None)
             if owner is None:
@@ -399,7 +441,7 @@ class GameLog:
             return
 
         if m2 := re.match(r"^(.+?)'s .+? Played (.+) for free$", line):
-            self._free_next.add(m2.group(2))
+            s.free_next.add(m2.group(2))
             return
         if m2 := re.match(r"^(.+?)'s .+? Returned (.+?) from discard to hand$", line):
             card = m2.group(2)
@@ -427,6 +469,8 @@ class GameLog:
         # Lore from abilities/locations: "(a -> b)" without a quest.
         if mm := re.search(r"\((\d+) -> (\d+)\)", line):
             a, b = int(mm.group(1)), int(mm.group(2))
+            if b < a:
+                s.lore_losses += 1
             side = None
             if "grants You " in line:
                 side = YOU
@@ -760,7 +804,9 @@ def format_game_review(r: dict) -> str:
         out.append(f"Mulligan: you put back {m['count']} ({_fmt_list(m['out'])}), drew {_fmt_list(m['in'])}. "
                    f"Opponent put back {s.mulligan.get(OPP, {}).get('count', 0)}.")
     if s.undo_count:
-        out.append(f"_{s.undo_count} undo(s) in the log were rolled back before analysis._")
+        unmarked = (f" {s.unmarked_undos} had no undo line and showed only as lore jumping back mid-turn."
+                    if s.unmarked_undos else "")
+        out.append(f"_{s.undo_count} undo(s) in the log were rolled back before analysis.{unmarked}_")
 
     out += ["", "## Your turns", "| Turn | Inked | Played (ink paid) | Sang | Quested | Lore you–opp |", "|---|---|---|---|---|---|"]
     for t in s.turns:
