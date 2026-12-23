@@ -29,6 +29,7 @@ from .sealed import (
     _color_subset_ok as _sealed_subset,
 )
 from .meta import format_meta_snapshot
+from .names import name_key
 from .update_check import startup_stderr_notice, get_meta_notice
 
 mcp = FastMCP(
@@ -429,15 +430,11 @@ def _coconut_name_twin(full_name: str) -> dict | None:
         pool = fetch_format_coconut_cards()
     except Exception:
         return None
-    key = _norm_name(full_name)
+    key = name_key(full_name)
     for c in pool:
-        if _norm_name(_coconut_display_name(c)) == key:
+        if name_key(_coconut_display_name(c)) == key:
             return c
     return None
-
-
-def _norm_name(n: str) -> str:
-    return " ".join(n.replace("\u2013", "-").replace('"', "").split()).casefold()
 
 
 def _format_coconut_detail(c: dict) -> str:
@@ -459,8 +456,8 @@ def _format_coconut_detail(c: dict) -> str:
     lines.append("")
     lines.append(
         "Coconut cards are never played: the card sits outside your deck as a passive "
-        "ability for the whole game. Deck rules: up to 3 inks (one must match), 60+ "
-        "cards, singleton except the associated character, first to 25 lore. "
+        "ability for the whole game. Deck rules: up to 3 inks (including the card's "
+        "own), 60+ cards, singleton except the associated character, first to 25 lore. "
         "Format Coconut is in open beta, so abilities can change."
     )
     img = (c.get("images") or {}).get("full")
@@ -1381,42 +1378,51 @@ _BUILD_DECK_DISCLAIMER = (
 )
 
 
-# Short, hand-written archetype hint per Coconut (keyed by the Coconut's own
-# `name` field, lowercased) — presentation only, purely to help a caller
-# pick between the 18 options in _coconut_card_menu. Deliberately separate
-# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring, not prose):
-# auto-generating readable phrasing from those mechanical tags produced
-# awkward repeated wording for cards with several tags (e.g. Moana's three
-# name_contains tags), so this is hand-tuned instead — same judgment calls
-# already written up in the project CLAUDE.md's "Format Coconut" section.
+# Short, hand-written archetype hint per Coconut, keyed by its `name` —
+# presentation only, to help a caller pick from _coconut_card_menu. Kept apart
+# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring): phrasing
+# generated from those mechanical tags reads badly.
 _COCONUT_FOCUS: dict[str, str] = {
-    "scar":            "Ally cost reduction",
-    "ariel":           "Princess + Song lore burst",
-    "winnie the pooh": "vanilla stat-stick value, beginner-friendly",
-    "stitch":          "cheap-character swarm/flood",
-    "ursula":          "Sing Together / big songs",
-    "mickey mouse":    "Mickey Mouse Shift chain",
-    "mufasa":          "one-time inkwell burst (once per game) into big finishers",
-    "nick wilde":      "items-matter, 4-item lore burst",
-    "snow white":      "Snow White + Seven Dwarfs combo",
-    "donald duck":     "Boost payoff",
-    "mr. incredible":  "Super challenge/removal",
-    "moana":           "Moana/Heihei/Pua ramp",
-    "john silver":     "Location tank",
-    "robin hood":      "one-shot board damage (once per game, no repeatable payoff)",
-    "tinker bell":     "damage amplifier",
-    "sisu":            "combat-stat questing (pairs with Ward/Resist)",
-    "pocahontas":      "lore/challenge control",
-    "dumbo":           "turn-1 activated (⟳) abilities",
+    "Scar": "Ally cost reduction",
+    "Ariel": "Princess + Song lore burst",
+    "Winnie the Pooh": "characters with no ability, draw as you play them",
+    "Stitch": "free cheap characters, Lilo and Stitch bonus",
+    "Ursula": "Sing Together / big songs",
+    "Mickey Mouse": "Mickey Mouse Shift chain",
+    "Mufasa": "inkwell ramp into big finishers",
+    "Nick Wilde": "items-matter, 4-item lore burst",
+    "Snow White": "Snow White + Seven Dwarfs combo",
+    "Donald Duck": "Boost payoff",
+    "Mr. Incredible": "Super challenge/removal",
+    "Moana": "Moana/Heihei/Pua ramp",
+    "John Silver": "quest from Locations to refill your hand",
+    "Robin Hood": "Robin Hood characters that ping damage",
+    "Tinker Bell": "damage amplifier",
+    "Sisu": "high-¤ characters that quest right away",
+    "Pocahontas": "quest without challenging",
+    "Dumbo": "turn-1 activated (⟳) abilities",
+    "Woody & Buzz Lightyear": "Toy cost reduction and draw",
+    "Belle & Beast": "draw when cost-5+ characters ready",
+    "Peter Pan & Tinker Bell": "Evasive questing",
+    "The Madrigal Family": "remove damage to ready characters",
+    "Aladdin & Genie": "third-card-drawn lore",
+    "The Vine": "Floodborn cost reduction",
+    "Darkwing Duck & Launchpad": "lore from winning challenges",
+    "Pete": "two actions a turn to lock a character",
+    "The Black Cauldron": "replay banished characters from the Cauldron",
+    "Merida": "characters entering exerted for lore",
+    "Judy Hopps": "Detective card filtering",
+    "Maui": "cheaper big actions",
 }
+_FOCUS_BY_KEY = {name_key(n): focus for n, focus in _COCONUT_FOCUS.items()}
 
 
 def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None = None) -> str:
-    """Markdown listing of the beta Format Coconut cards, grouped by ink,
+    """Markdown listing of the Format Coconut cards, grouped by ink,
     for build_deck(format="coconut") calls made with no coconut_card.
 
     filter_colors (e.g. {"Amber"}), if given, restricts the listing to only
-    those ink(s) instead of showing all 18 — used when the caller passed
+    those ink(s) instead of showing them all — used when the caller passed
     ink_colors without a coconut_card yet.
     """
     scope = ""
@@ -1434,15 +1440,13 @@ def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None
     for color in sorted(by_color):
         lines.append(f"**{color}**")
         for c in sorted(by_color[color], key=lambda c: c.get("name", "")):
-            subtitle = (c.get("subtitle") or "").strip('"')
-            effect = next(
-                (ab.get("effect", "") for ab in c.get("abilities", [])
-                 if "up to 4 copies" not in ab.get("effect", "")),
-                "",
+            effect = " ".join(
+                ab.get("effect", "") for ab in c.get("abilities", [])
+                if ab.get("effect") and "up to 4 copies" not in ab["effect"]
             )
-            focus = _COCONUT_FOCUS.get((c.get("name") or "").strip().lower(), "")
+            focus = _FOCUS_BY_KEY.get(name_key(c.get("name") or ""), "")
             focus_suffix = f" _(Focus: {focus})_" if focus else ""
-            lines.append(f"- **{c.get('name')} - {subtitle}** — {effect}{focus_suffix}")
+            lines.append(f"- **{_coconut_display_name(c)}** — {effect}{focus_suffix}")
         lines.append("")
     if not coconut_cards:
         lines.append("_No Coconut cards found for that ink — this shouldn't happen; try again with no ink filter._")
@@ -1486,7 +1490,7 @@ def build_deck(
     copy except the Coconut's associated real character, which may run up
     to 4 — this replaces the usual max-4-of-anything rule entirely. Call
     with format="coconut" and no coconut_card to get the full list of the
-    18 beta Coconuts to choose from.
+    beta Coconuts to choose from.
 
     Args:
         ink_colors: Comma-separated ink color(s), e.g. "Amber,Sapphire".
@@ -1494,7 +1498,7 @@ def build_deck(
                     1-3 for coconut (must include the Coconut
                     card's own ink or inks — see coconut_card). May be omitted
                     entirely when format="coconut" and coconut_card is also
-                    omitted — that combination just lists the 18 beta
+                    omitted — that combination just lists the beta
                     Coconut cards (filtered to the given ink(s), if any) and
                     doesn't build anything yet.
         mode: "collection", "ideal", or "market".
@@ -1505,7 +1509,7 @@ def build_deck(
                        group that will still be legal after the next
                        rotation event. No-op (with a note) for other formats.
         coconut_card: Required when format="coconut" — fuzzy name of one of
-                      the 18 beta Coconut cards (e.g. "Ariel", "Mickey
+                      the beta Coconut cards (e.g. "Ariel", "Mickey
                       Mouse", "snow white"). Ignored for every other format.
         include_preview: If True and format is "core" or "infinity", also
                          admit cards from announced sets that aren't legal
@@ -1543,7 +1547,7 @@ def build_deck(
 
     if fmt == "coconut" and not coconut_card:
         # Listing mode: ink_colors is optional here (unlike every other
-        # path below) — show the full 18-card menu, or just the cards for
+        # path below) — show the full menu, or just the cards for
         # the given ink(s) if any were passed, so the caller can pick one
         # before calling again with coconut_card to actually build.
         if unknown:
@@ -1584,8 +1588,8 @@ def build_deck(
         coconut = resolve_coconut_card(coconut_card, coconut_pool)
         if coconut is None:
             return (
-                f'Could not match "{coconut_card}" to one of the 18 beta Format Coconut '
-                'cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
+                f'Could not match "{coconut_card}" to any of the {len(coconut_pool)} beta '
+                'Format Coconut cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
             )
         coconut_inks = _card_colors(coconut)
         if any(ink.lower() not in raw_colors for ink in coconut_inks):
@@ -1701,7 +1705,8 @@ def build_deck(
         # Coconut is singleton except the Coconut's own associated character,
         # which may run up to 4 — this replaces the normal "always up to 4"
         # rule entirely rather than adding to it.
-        cap = 1 if (fmt == "coconut" and card.get("fullName") != coconut_associated_name) else 4
+        is_associated = name_key(card.get("fullName") or "") == name_key(coconut_associated_name)
+        cap = 1 if (fmt == "coconut" and not is_associated) else 4
         if mode == "collection":
             cap = min(cap, owned_counts.get((card.get("fullName") or "").lower(), 0))
         return cap
@@ -1730,8 +1735,7 @@ def build_deck(
     lines = [f"**Built deck** — {colors_display} · {fmt_label} · {mode} mode\n"]
 
     if coconut is not None:
-        subtitle = (coconut.get("subtitle") or "").strip('"')
-        lines.append(f"### Coconut: {coconut.get('name')} - {subtitle} ({coconut.get('color')})")
+        lines.append(f"### Coconut: {_coconut_display_name(coconut)} ({coconut.get('color')})")
         for ability in coconut.get("abilities", []):
             effect = ability.get("effect", "")
             if effect and "up to 4 copies" not in effect:
@@ -1823,7 +1827,7 @@ def build_deck(
     if fmt == "coconut":
         over_singleton = [
             card.get("fullName", "") for card, qty in sorted_picks
-            if card.get("fullName") != coconut_associated_name and qty > 1
+            if name_key(card.get("fullName") or "") != name_key(coconut_associated_name) and qty > 1
         ]
         lines.append(
             f"- {'OK' if not over_singleton else 'OVER'}: singleton respected "

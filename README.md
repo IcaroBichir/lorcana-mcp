@@ -392,7 +392,7 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 | "Build me a [princess / detective / Stitch] deck" | `build_deck(theme=...)` — omit `ink_colors` to auto-pick the best pair, or pass the user's inks | filtering `search_cards` by subtype and assembling by hand |
 | "Build me a deck for [ink pair]" | `build_deck` — ask which of the 3 modes (`collection`/`ideal`/`market`) first if the user hasn't said | manually assembling a decklist from `search_cards` results |
 | "Review my game" / a pasted duels.ink game log | `analyze_game_log` — if you don't know which deck they were on, ask, then pass `deck_list` or `deck_path` | reading the log by hand |
-| A Format Coconut card's real ability ("what does the Robin Hood Coconut do?") | `lookup_card(name, format="coconut")` | plain `lookup_card` — four Coconut names collide with unrelated printed cards |
+| A Format Coconut card's real ability ("what does the Robin Hood Coconut do?") | `lookup_card(name, format="coconut")` | plain `lookup_card` — some Coconut names collide with unrelated printed cards |
 | "Here's my prerelease / sealed pool" (a list or a photo of opened cards) | `build_sealed_deck` — for a photo, read each card's collector number (or name) into one line per card, then confirm any ambiguous/unrecognized lines with the user | `build_deck` (Constructed rules: 60 cards, 4-copy limit, 2 inks) |
 
 ### Hard rules

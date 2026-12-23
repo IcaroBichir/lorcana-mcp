@@ -3,12 +3,18 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from lorcana_mcp.names import name_key
+
+_POOL_NAMES = json.loads(
+    (Path(__file__).parent / "fixtures" / "coconut_pool_names.json").read_text(encoding="utf-8")
+)
 
 # ── tool registration ──────────────────────────────────────────────────────────
 
@@ -1000,3 +1006,35 @@ class TestBuildDeckDualInkCoconut:
         from lorcana_mcp.server import build_deck
         with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
             assert "Duo - Friends" in build_deck("Emerald", format="coconut")
+
+
+class TestCoconutPoolData:
+    def test_focus_hints_match_pool_names(self):
+        from lorcana_mcp.server import _COCONUT_FOCUS
+        keys = {name_key(n) for n in _POOL_NAMES}
+        assert {name_key(n) for n in _COCONUT_FOCUS} <= keys
+
+    def test_soft_hyphen_name_resolves_and_is_cleaned(self):
+        from lorcana_mcp import api
+        raw = [{"name": "Poca\xadhontas", "subtitle": "Peacekeeper", "color": "Amber",
+                "associatedCardName": "Poca\xadhontas - Peacekeeper"}]
+        with patch.object(api._cache, "get", return_value=raw):
+            pool = api.fetch_format_coconut_cards()
+        assert pool[0]["name"] == "Pocahontas"
+        assert pool[0]["associatedCardName"] == "Pocahontas - Peacekeeper"
+        for coconuts in (pool, raw):
+            assert api.resolve_coconut_card("Pocahontas", coconuts) is coconuts[0]
+
+    def test_unmatched_name_reports_the_real_pool_size(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=_COCONUT_POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="zzz")
+        assert f"any of the {len(_COCONUT_POOL)} beta" in result
+
+    def test_coconut_without_tags_still_builds(self):
+        from lorcana_mcp.server import build_deck
+        pool = [_coconut_card("Brand New", "Card", "Amber", "Amber Character 1-0")]
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=pool), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber", format="coconut", coconut_card="Brand New", mode="ideal")
+        assert "Coconut: Brand New - Card" in result

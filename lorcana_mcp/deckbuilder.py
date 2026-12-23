@@ -15,9 +15,9 @@ Puppy/Red Panda Shift (subtype-targeted, not name-targeted) and Universal
 Shift (no target) are out of scope for this — see `_shift_target_names`.
 
 The other piece of scoped synergy awareness is Format Coconut (see
-`compute_coconut_synergy`): a hand-curated per-Coconut tag table, since with
-only 18 beta cards there's no general pattern to derive this from the way
-Shift-family keywords share one.
+`compute_coconut_synergy`): a hand-curated per-Coconut tag table, since each
+Coconut ability is different and there's no general pattern to derive this
+from the way Shift-family keywords share one.
 
 See `build_deck` in server.py for the tool that wires this up and surfaces
 these caveats to the user.
@@ -28,6 +28,7 @@ import re
 from typing import Callable
 
 from .api import _card_colors, dedupe_by_full_name, filter_by_format, is_song, singer_value
+from .names import name_key
 
 # ── Candidate pool ───────────────────────────────────────────────────────────
 
@@ -369,42 +370,48 @@ def compute_shift_synergy(pool: list[dict]) -> tuple[dict[str, float], list[dict
 
 # ── Format Coconut synergy (beta, see api.fetch_format_coconut_cards) ──────────
 
-# One hand-curated synergy hint per Coconut card, keyed by the Coconut's own
-# `name` field (lowercased) — mirrors this project's CLAUDE.md "Format
-# Coconut" section, which documents the same 18 cards with the same intent.
-# Only 18 cards exist, each with a genuinely different payoff shape (subtype
-# tribal, keyword-matters, cost-band, named-character chain, ...), so unlike
-# Shift-family synergy above this isn't derivable from the card data itself
-# — it has to be told what each Coconut's ability actually rewards. A tag is
-# (kind, value); a card matching ANY of a Coconut's tags gets the bonus.
+_DEALS_DAMAGE = r"\bdeals? (up to )?\d+ damage\b|\bdeals? damage equal\b"
+_REMOVES_DAMAGE = r"\bremove (up to )?(\d+|all) damage\b"
+_DRAWS = r"\bdraws? (a card|\d+ cards|cards)\b"
+
+# What each Coconut's ability rewards, read from its card text (live pool,
+# 2026-12-23) and keyed by the Coconut's `name`. Each payoff has a different
+# shape, so it can't be derived from the data. A tag is (kind, value); a card
+# matching ANY of a Coconut's tags gets the bonus. An empty list means the
+# ability asks nothing of the deck beyond the associated card.
 _COCONUT_SYNERGY_TAGS: dict[str, list[tuple[str, str]]] = {
-    "scar":            [("subtype", "Ally")],
-    "ariel":           [("subtype", "Princess"), ("type", "Song")],
-    "winnie the pooh": [("no_ability", "")],
-    "stitch":          [("cost_le", "2")],
-    "ursula":          [("type", "Song")],
-    "mickey mouse":    [("name_contains", "mickey mouse")],
-    "mufasa":          [("cost_ge", "6")],
-    "nick wilde":      [("type", "Item")],
-    "snow white":      [("subtype", "Seven Dwarfs"), ("name_contains", "snow white")],
-    "donald duck":     [("keyword", "Boost")],
-    "mr. incredible":  [("subtype", "Super")],
-    "moana":           [("name_contains", "moana"), ("name_contains", "heihei"), ("name_contains", "pua")],
-    "john silver":     [("type", "Location")],
-    # Robin Hood - Sneaky Sleuth's real ability (confirmed 2026-08-31 against
-    # the actual beta card, correcting an earlier fabricated "named Robin
-    # Hood" chain assumption) is a one-shot "once per game, deal 1 damage to
-    # each opposing character" — no repeatable trigger and nothing for a
-    # deck to build toward, so intentionally no synergy tags here. The
-    # `name_contains "robin hood"` / `text_contains "deal"` tags previously
-    # here rewarded a nonexistent payoff and the latter was also far too
-    # broad (matches any card whose text contains the word "deal").
-    "robin hood":      [],
-    "tinker bell":     [("text_contains", "deal")],
-    "sisu":            [("keyword", "Ward"), ("keyword", "Resist")],
-    "pocahontas":      [("text_contains", "lore")],
-    "dumbo":           [("text_contains", "⟳"), ("text_contains", "exert")],
+    "Scar": [("subtype", "Ally")],
+    "Ariel": [("subtype", "Princess"), ("type", "Song")],
+    "Winnie the Pooh": [("vanilla", "")],
+    "Stitch": [("character_cost_le", "2")],
+    "Ursula": [("type", "Song"), ("named", "Ursula")],
+    "Mickey Mouse": [("named", "Mickey Mouse")],
+    "Mufasa": [("cost_ge", "6")],
+    "Nick Wilde": [("type", "Item")],
+    "Snow White": [("subtype", "Seven Dwarfs"), ("named", "Snow White")],
+    "Donald Duck": [("keyword", "Boost")],
+    "Mr. Incredible": [("subtype", "Super")],
+    "Moana": [("named", "Moana"), ("named", "Heihei"), ("named", "Pua")],
+    "John Silver": [("type", "Location")],
+    "Robin Hood": [("named", "Robin Hood")],
+    "Tinker Bell": [("text_matches", _DEALS_DAMAGE)],
+    "Sisu": [("strength_ge", "4")],
+    "Pocahontas": [("lore_ge", "2")],
+    "Dumbo": [("exert_ability", "")],
+    "Woody & Buzz Lightyear": [("subtype", "Toy"), ("named", "Woody"), ("named", "Buzz Lightyear")],
+    "Belle & Beast": [("character_cost_ge", "5")],
+    "Peter Pan & Tinker Bell": [("keyword", "Evasive")],
+    "The Madrigal Family": [("text_matches", _REMOVES_DAMAGE)],
+    "Aladdin & Genie": [("text_matches", _DRAWS), ("named", "Aladdin"), ("named", "Genie")],
+    "The Vine": [("subtype", "Floodborn")],
+    "Darkwing Duck & Launchpad": [("keyword", "Challenger"), ("keyword", "Rush")],
+    "Pete": [("type", "Action")],
+    "The Black Cauldron": [],
+    "Merida": [("keyword", "Bodyguard")],
+    "Judy Hopps": [("subtype", "Detective")],
+    "Maui": [("action_cost_ge", "4")],
 }
+_TAGS_BY_KEY = {name_key(n): tags for n, tags in _COCONUT_SYNERGY_TAGS.items()}
 
 # Same tier as the Shift synergy bonus above — meaningful nudge, not a
 # guaranteed inclusion on its own.
@@ -417,26 +424,43 @@ _COCONUT_SYNERGY_BONUS = 2.0
 _COCONUT_ASSOCIATED_BONUS = 4.0
 
 
+def _has_exert_ability(card: dict) -> bool:
+    return card.get("type") == "Character" and any(
+        ab.get("type") == "activated" and "⟳" in "".join(ab.get("costs") or [])
+        for ab in card.get("abilities", [])
+    )
+
+
 def _matches_coconut_tag(card: dict, kind: str, value: str) -> bool:
+    ctype = card.get("type")
     if kind == "subtype":
         return value.lower() in [s.lower() for s in (card.get("subtypes") or [])]
     if kind == "keyword":
         return value.lower() in [k.lower() for k in _keywords_of(card)]
     if kind == "type":
-        return is_song(card) if value == "Song" else card.get("type") == value
-    if kind == "name_contains":
-        return value.lower() in (card.get("name") or "").lower()
-    if kind == "text_contains":
-        return value.lower() in (card.get("fullText") or "").lower()
-    if kind == "no_ability":
-        return not card.get("abilities")
-    if kind == "cost_le":
-        cost = card.get("cost")
-        return isinstance(cost, int) and cost <= int(value)
-    if kind == "cost_ge":
-        cost = card.get("cost")
-        return isinstance(cost, int) and cost >= int(value)
-    return False
+        return is_song(card) if value == "Song" else ctype == value
+    if kind == "named":
+        return f" {name_key(value)} " in f" {name_key(card.get('name') or '')} "
+    if kind == "text_matches":
+        text = " ".join((card.get("fullText") or "").split())
+        return re.search(value, text, re.IGNORECASE) is not None
+    if kind == "vanilla":
+        return ctype == "Character" and not card.get("abilities")
+    if kind == "exert_ability":
+        return _has_exert_ability(card)
+    return _matches_coconut_stat(card, kind, int(value))
+
+
+def _matches_coconut_stat(card: dict, kind: str, value: int) -> bool:
+    """Numeric tags: "<stat>_le/_ge", optionally limited to one card type by a
+    "character_" or "action_" prefix."""
+    *scope, stat, op = kind.split("_")
+    if scope and card.get("type") != scope[0].capitalize():
+        return False
+    number = card.get(stat)
+    if not isinstance(number, int):
+        return False
+    return number <= value if op == "le" else number >= value
 
 
 def compute_coconut_synergy(pool: list[dict], coconut: dict) -> dict[str, float]:
@@ -446,20 +470,18 @@ def compute_coconut_synergy(pool: list[dict], coconut: dict) -> dict[str, float]
     to 4 copies of) always wins the higher bonus so it isn't crowded out by
     same-tag filler the way it otherwise could be on raw stats alone, and
     every other pool card matching one of the Coconut's synergy tags (see
-    `_COCONUT_SYNERGY_TAGS`) gets the lower one. A Coconut name missing from
-    the hand-curated tag table still gets its associated-character bonus —
-    only the tag-based half is skipped — so callers still get a sensibly
-    headlined, if untargeted, build.
+    `_COCONUT_SYNERGY_TAGS`) gets the lower one. A Coconut with no tags (new
+    to the pool, or nothing to build toward) still gets its
+    associated-character bonus, so the build is headlined but untargeted.
     """
-    coconut_name = (coconut.get("name") or "").strip().lower()
-    associated_full_name = coconut.get("associatedCardName", "")
-    tags = _COCONUT_SYNERGY_TAGS.get(coconut_name, [])
+    associated_key = name_key(coconut.get("associatedCardName", ""))
+    tags = _TAGS_BY_KEY.get(name_key(coconut.get("name") or ""), [])
     bonus: dict[str, float] = {}
     for card in pool:
         fn = card.get("fullName", "")
         if not fn:
             continue
-        if fn == associated_full_name:
+        if name_key(fn) == associated_key:
             bonus[fn] = _COCONUT_ASSOCIATED_BONUS
         elif tags and any(_matches_coconut_tag(card, kind, value) for kind, value in tags):
             bonus[fn] = _COCONUT_SYNERGY_BONUS

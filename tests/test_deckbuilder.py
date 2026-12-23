@@ -1,8 +1,14 @@
 """Tests for deckbuilder.py — deck-list synthesis (pure logic, no network)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 import random
 
+from lorcana_mcp.names import name_key
 from lorcana_mcp.deckbuilder import (
     rotation_safe_set_codes,
     preview_set_codes,
@@ -20,6 +26,7 @@ from lorcana_mcp.deckbuilder import (
     compute_shift_synergy,
     _shift_target_names,
     compute_coconut_synergy,
+    _COCONUT_SYNERGY_TAGS,
     ensure_coconut_associated_card,
 )
 
@@ -745,3 +752,27 @@ def test_backfill_never_exceeds_the_copy_cap_and_reaches_60():
         assert len({c["fullName"] for c, _ in picks}) == len(picks)
         assert all(q <= caps[c["fullName"]] for c, q in picks)
         assert sum(q for _, q in picks) == min(60, sum(caps.values()))
+
+
+class TestCoconutTagTable:
+    def test_every_tag_key_matches_a_pool_card(self):
+        path = Path(__file__).parent / "fixtures" / "coconut_pool_names.json"
+        keys = {name_key(n) for n in json.loads(path.read_text(encoding="utf-8"))}
+        assert {name_key(n) for n in _COCONUT_SYNERGY_TAGS} <= keys
+
+    @pytest.mark.parametrize("coconut, card", [
+        ("Poca\xadhontas", _card("Questor", 3, "Character", ["Amber"], lore=2)),
+        ("Robin Hood", _card("Robin Hood - Archer", 3, "Character", ["Emerald"])),
+        ("Belle & Beast", _card("Big One", 5, "Character", ["Ruby"])),
+        ("Maui", _card("Big Action", 4, "Action", ["Ruby"])),
+    ])
+    def test_tags_follow_the_ability_text(self, coconut, card):
+        bonus = compute_coconut_synergy([card], _coconut(coconut, "Something Else"))
+        assert bonus == {card["fullName"]: 2.0}
+
+    def test_dumbo_wants_characters_with_exert_abilities(self):
+        user = _card("User", 2, "Character", ["Amethyst"])
+        user["abilities"] = [{"type": "activated", "costs": ["⟳"]}]
+        other = _card("Other", 2, "Character", ["Amethyst"])
+        bonus = compute_coconut_synergy([user, other], _coconut("Dumbo", "Something Else"))
+        assert list(bonus) == ["User"]
