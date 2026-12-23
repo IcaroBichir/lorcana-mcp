@@ -89,6 +89,43 @@ class TestSplitting:
         glued = split_log_lines("".join(multi))
         assert glued == multi
 
+    def test_open_hands_log_splits_the_same_either_way(self, open_log, all_cards):
+        multi = split_log_lines(open_log)
+        assert split_log_lines("".join(multi), names=all_cards) == multi
+
+    def test_every_card_name_survives_a_one_line_paste(self, all_cards):
+        names = list(all_cards)
+        assert len(names) > 2500
+        for name, neighbour in zip(names, names[1:] + names[:1]):
+            events = [
+                "--- Turn 1 ---", "Your turn begins", "Draw step",
+                f"You drew {name}",
+                f"You added {name} to ink",
+                f"You played {name} (cost 3)",
+                f"You sang Smash with {name}",
+                f"{name} was banished",
+                f"You chose {name}",
+                f"{neighbour} dealt 2 damage to {name}",
+                f"{name}'s ABILITY draws a card",
+                f"Opponent drew {name}",
+                "--- Turn 2 ---", "Opponent's turn begins",
+            ]
+            assert split_log_lines("".join(events), names=all_cards) == events, name
+
+    def test_awkward_names_replay_the_same_on_one_line(self, all_cards):
+        log = "\n".join([
+            "--- Turn 1 ---", "Your turn begins", "Ready step: cards readied",
+            "You drew Nobody Like U", "You added Nobody Like U to ink",
+            "You drew Do You Want to Build A Snowman?", "You added I2I to ink",
+            "You played MegaBot (cost 1)", "You played HeiHei - Boat Snack (cost 1)",
+            "You quested with HeiHei - Boat Snack (+1 [LORE], 0 -> 1)", "You ended your turn",
+        ])
+        for text in (log, log.replace("\n", "")):
+            t = turn(analyze_game_log(text, card_index=all_cards), 1)
+            assert t.inked == ["Nobody Like U", "I2I"]
+            assert t.played == [("MegaBot", 1), ("HeiHei - Boat Snack", 1)]
+            assert t.quests == [("HeiHei - Boat Snack", 1)]
+
     def test_opening_quote_not_split(self):
         text = ('--- Turn 1 ---Opponent\'s turn beginsHades - Looking for a Deal\'s WHAT D\'YA SAY? '
                 'chose "Let them draw"Opponent drew 2 cards' * 3) + "x" * 400

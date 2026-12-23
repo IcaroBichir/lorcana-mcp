@@ -34,34 +34,55 @@ def _other(side: str) -> str:
 # ── Normalising the pasted text ────────────────────────────────────────────────
 
 # A run-together log (copy lost its newlines) has every event glued to the
-# next: "...Advisor was banishedOpponent gained 45 seconds...". Each event
-# starts with a capital letter right after a lowercase letter, ')', ']', '!',
-# a digit, or a closing quote (a quote that doesn't follow a space). Card names
-# almost never have that shape internally; the exceptions (McDuck, LeFou,
-# MacGuffin) are excluded.
-_GLUE = re.compile(r"(?:(?<=[a-z\)\]!\d])|(?<=\S\"))(?<!Mc)(?<!Mac)(?<!\bLe)(?=[A-Z])")
+# next: "...Advisor was banishedOpponent gained 45 seconds...". Three things
+# mark a seam:
+#   - letter case: a capital right after a lowercase letter, ')', ']', '!', a
+#     digit or a closing quote (one that doesn't follow a space);
+#   - an event opener ("You played", "Draw step") with no space before it;
+#   - either end of a card name found in the text.
+# The last two catch names that end in '?', '.' or a capital. No seam is ever
+# placed inside a card name (HeiHei, MegaBot) or a player's name.
+_CASE_SEAM = re.compile(r"(?:(?<=[a-z\)\]!\d])|(?<=\S\"))(?<!Mc)(?<!Mac)(?<!\bLe)(?=[A-Z])")
+_GLUED = re.compile(r"\S--- Turn \d|--- Turn \d+ ---\S|turn begins\S")
 _TURN_HDR = re.compile(r"\s*(--- Turn \d+ ---)\s*")
+_STEP_OPENERS = r"(?:Ready|Set|Draw) step|Game started|Moved \d|Your (?:turn|timer|starting) "
 
 
-def split_log_lines(text: str) -> list[str]:
+def _any_of(words: Iterable[str]) -> str:
+    return "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+
+
+def _split_glued(text: str, names: Iterable[str], labels: Iterable[str]) -> list[str]:
+    """Cut a run-together stretch of log into events."""
+    names = [n for n in names if n in text]
+    labels = {"You", "Opponent", *labels}
+    openers = rf"{_STEP_OPENERS}|(?:{_any_of(labels)})(?: [a-z]|: \"|'s (?:turn|timer|starting) )"
+    seams = {m.start() for m in _CASE_SEAM.finditer(text)}
+    seams |= {m.start() for m in re.finditer(rf"(?<=[^\s(\"])(?={openers})", text)}
+    if names:
+        seams |= {m.start() for m in re.finditer(rf"(?<=[^\s(\"'\-])(?={_any_of(names)})", text)}
+        seams |= {m.end() for m in re.finditer(rf"(?:{_any_of(names)})(?=[A-Z])", text)}
+    for m in re.finditer(_any_of([*names, *labels]), text):
+        seams -= set(range(m.start() + 1, m.end()))
+    cuts = [0, *sorted(seams), len(text)]
+    return [p for a, b in zip(cuts, cuts[1:]) if (p := text[a:b].strip())]
+
+
+def split_log_lines(text: str, names: Iterable[str] = (), labels: Iterable[str] = ()) -> list[str]:
     """Split a pasted duels.ink log into event lines, whether or not the copy
-    kept its line breaks."""
+    kept its line breaks. `names` (every card name) and `labels` (what the log
+    calls the players) make the split of a run-together log exact."""
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    raw = [l.strip() for l in text.split("\n") if l.strip()]
-    # A real multi-line copy has dozens of lines; a glued one has a handful
-    # of very long ones.
-    glued = len(raw) < 15 and len(text) > 400
+    glued = bool(_GLUED.search(text))
     out: list[str] = []
-    for line in raw:
-        line = _TURN_HDR.sub(r"\n\1\n", line)
-        for part in line.split("\n"):
-            part = part.strip()
-            if not part:
-                continue
-            if glued:
-                out.extend(p.strip() for p in _GLUE.split(part) if p.strip())
-            else:
-                out.append(part)
+    for part in _TURN_HDR.sub(r"\n\1\n", text).split("\n"):
+        part = part.strip()
+        if not part:
+            continue
+        if glued and not part.startswith("--- Turn"):
+            out.extend(_split_glued(part, names, labels))
+        else:
+            out.append(part)
     return out
 
 
@@ -592,7 +613,7 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     cards = card_index if card_index is not None else default_card_index()
     if not isinstance(cards, CardIndex):
         cards = CardIndex(cards)
-    lines = split_log_lines(log_text)
+    lines = split_log_lines(log_text, names=cards)
     if not any(l.startswith("--- Turn") for l in lines):
         return {"error": "This doesn't look like a duels.ink game log (no '--- Turn N ---' lines)."}
     g = GameLog(lines, cards)
