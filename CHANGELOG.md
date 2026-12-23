@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.12.0 — 2026-12-23
 
 **New tools**
 - **`rank_meta_decks`:** "which tournament deck can I build, and what would it cost?" Ranks the bundled tournament lists by how few cards you still need, then by cost to finish. It leaves the decks you want to keep whole, can count cards a friend could lend you, groups near-identical lists, and gives a shopping list with exact TCGplayer printings for the closest deck. It ranks how buildable a deck is, not how good. See `docs/features/meta_ranking.md`.
