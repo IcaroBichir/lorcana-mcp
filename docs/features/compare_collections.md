@@ -29,9 +29,8 @@ Output:
 - 1 × Mickey Mouse - Brave Little Tailor: $12.00 each — The First Chapter #115, Normal
 - 1 × Maui - Hero to All: $1.25 each — The First Chapter #114, Normal
 - 2 × Elsa - Snow Queen: $0.50 each — The First Chapter #41, Normal
-- 1 × Simba - Protective Cub: $0.40 each — The First Chapter #20, Cold Foil
 
-All new copies together: $14.65.
+All new copies together: $14.25.
 _TCGplayer market price of each exact printing, as saved in the newer file. A snapshot, not a quote._
 
 ## Your decks
@@ -65,7 +64,9 @@ _TCGplayer market price (via tcgcsv.com), cheapest printing of each card — a d
 
 ## Printings swapped — 1 card
 
-- Simba - Protective Cub: still 1 (−1 The First Chapter #20, Normal; +1 The First Chapter #20, Cold Foil)
+_The same card in another printing or condition, not counted as new._
+
+- Simba - Protective Cub: 1 × The First Chapter #20, Normal → The First Chapter #20, Cold Foil
 ```
 
 ## Arguments
