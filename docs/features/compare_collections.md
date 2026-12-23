@@ -83,6 +83,9 @@ _TCGplayer market price (via tcgcsv.com), cheapest printing of each card — a d
   ignored.
 - A **printing** is one TCGplayer product in one finish and condition. The same
   number of copies in a different printing is listed under "Printings swapped".
+- A swapped copy, or one whose condition changed, is not new: it is left out of
+  "Most valuable new copies" and its total. If a card both swapped and gained
+  copies, the swapped-in ones are taken to be the cheapest.
 - Copies are the "Add to Quantity" column. Rows of one printing are added up.
 
 ## Prices

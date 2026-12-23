@@ -82,14 +82,15 @@ def test_a_foil_swap_is_a_swap_not_a_new_card(tmp_path):
     (change,) = result["changes"]
     assert change.kind == "swapped"
     assert sorted((h.finish, d) for h, d in change.deltas) == [("Cold Foil", 1), ("Normal", -1)]
-    assert [(g.holding.finish, g.qty, g.price) for g in result["gains"]] == [("Cold Foil", 1, 5.0)]
-    assert "- Elsa - Snow Queen: still 2 (" in cd.format_comparison(result)
+    assert result["gains"] == []
+    assert ("- Elsa - Snow Queen: 1 × Winterspell #1, Normal → Winterspell #1, Cold Foil"
+            in cd.format_comparison(result))
 
 
 def test_a_change_of_condition_shows_both_printings(tmp_path):
     result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)],
                       [_row("Elsa - Snow Queen", 1, condition="Lightly Played")])
-    assert "+1 Winterspell #1, Normal, Lightly Played" in cd.format_comparison(result)
+    assert "→ Winterspell #1, Normal, Lightly Played" in cd.format_comparison(result)
 
 
 def test_rows_of_one_printing_add_up_and_order_or_spelling_do_not_matter(tmp_path):
@@ -302,3 +303,23 @@ def test_a_long_list_is_cut_and_says_how_many_are_left(tmp_path):
     added = text.split("## New cards")[1].split("## ")[0]
     assert added.count("\n- ") == cd._MAX_LINES + 1
     assert "…and 3 more" in added
+
+
+def test_swaps_and_condition_changes_are_not_new_cards(tmp_path):
+    old = [_row("Elsa - Snow Queen", 1, "1"), _row("Olaf - Friendly Snowman", 1, "3")]
+    new = [_row("Elsa - Snow Queen", 1, "1", condition="Lightly Played"),
+           _row("Olaf - Friendly Snowman", 1, "33", finish="Holofoil", price="40.00")]
+    result = _compare(tmp_path, old, new)
+    text = cd.format_comparison(result)
+    assert result["gains"] == []
+    assert "Most valuable new copies" not in text and "All new copies" not in text
+    assert "## Printings swapped — 2 cards" in text
+    assert "- Olaf - Friendly Snowman: 1 × Winterspell #1, Normal → Winterspell #1, Holofoil" in text
+
+
+def test_only_the_extra_copies_of_a_swap_count_as_new(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)],
+                      [_row("Elsa - Snow Queen", 1, finish="Cold Foil", price="1.00"),
+                       _row("Elsa - Snow Queen", 1, "2", finish="Holofoil", price="50.00")])
+    assert [(g.holding.finish, g.qty) for g in result["gains"]] == [("Holofoil", 1)]
+    assert "## Printings swapped — 1 card" in cd.format_comparison(result)

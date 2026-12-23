@@ -93,6 +93,28 @@ class Change:
             return "more"
         return "fewer" if self.new < self.old else "swapped"
 
+    def split(self) -> tuple[list[tuple], list[tuple]]:
+        """(swaps, new): swaps are (Holding left, Holding arrived, copies) and
+        new are (Holding, copies) that replaced nothing. A change of condition
+        alone is paired first; other lost copies are then matched with the
+        cheapest arrivals."""
+        out = [[h, -delta] for h, delta in self.deltas if delta < 0]
+        arrived = sorted(([h, delta] for h, delta in self.deltas if delta > 0),
+                         key=lambda a: a[0].price or 0)
+        swaps = []
+        for same_printing_only in (True, False):
+            for left in out:
+                for right in arrived:
+                    a, b = left[0], right[0]
+                    if same_printing_only and (_printing_id(a)[:2] != _printing_id(b)[:2]):
+                        continue
+                    copies = min(left[1], right[1])
+                    if copies:
+                        swaps.append((a, b, copies))
+                        left[1] -= copies
+                        right[1] -= copies
+        return swaps, [(h, copies) for h, copies in arrived if copies]
+
 
 # ── Reading the files ──────────────────────────────────────────────────────────
 
@@ -202,11 +224,11 @@ def kept_share(old: dict[str, Card], new: dict[str, Card]) -> float:
 
 
 def new_copies(changes: list[Change]) -> tuple[list[NewCopies], list[str]]:
-    """Every gained printing, most valuable first, priced from the new file.
+    """Every copy that replaced nothing (see Change.split), most valuable first, priced from the new file.
     A printing the file has no price for gets today's TCGplayer price of that
     exact product and finish. Also returns notes about price problems."""
-    gains = [NewCopies(c.name, h, delta, h.price)
-             for c in changes for h, delta in c.deltas if delta > 0]
+    gains = [NewCopies(c.name, h, copies, h.price)
+             for c in changes for h, copies in c.split()[1]]
     notes: list[str] = []
     if any(g.price is None for g in gains):
         try:
@@ -368,8 +390,8 @@ def compare_collections(old_csv: str, new_csv: str, deck_paths: list[str] | None
 
 # ── Text ───────────────────────────────────────────────────────────────────────
 
-_SECTIONS = (("added", "New cards"), ("more", "More copies"), ("swapped", "Printings swapped"),
-             ("fewer", "Fewer copies"), ("gone", "Gone"))
+_SECTIONS = (("added", "New cards"), ("more", "More copies"), ("fewer", "Fewer copies"),
+             ("gone", "Gone"))
 
 
 def _warnings(result: dict) -> list[str]:
@@ -465,8 +487,8 @@ def _change_value(change: Change) -> float:
 def _change_text(change: Change) -> str:
     moves = "; ".join(f"{'+' if delta > 0 else '−'}{abs(delta)} {h.label}"
                       for h, delta in change.deltas)
-    count = {"added": f"{change.new}", "gone": f"had {change.old}",
-             "swapped": f"still {change.new}"}.get(change.kind, f"{change.old} → {change.new}")
+    count = {"added": f"{change.new}", "gone": f"had {change.old}"}.get(
+        change.kind, f"{change.old} → {change.new}")
     return f"- {change.name}: {count} ({moves})"
 
 
@@ -483,6 +505,21 @@ def _section_lines(changes: list[Change], kind: str, title: str) -> list[str]:
     if len(found) > _MAX_LINES:
         lines.append(f"- …and {len(found) - _MAX_LINES} more, of lower value.")
     return lines
+
+
+def _swap_lines(changes: list[Change]) -> list[str]:
+    lines = []
+    for change in changes:
+        swaps = change.split()[0]
+        if swaps:
+            lines.append(f"- {change.name}: " + "; ".join(
+                f"{copies} × {left.label} → {arrived.label}" for left, arrived, copies in swaps))
+    if not lines:
+        return []
+    count = f"{len(lines)} card{'s' if len(lines) != 1 else ''}"
+    return ["", f"## Printings swapped — {count}", "",
+            "_The same card in another printing or condition, not counted as new._", "",
+            *lines]
 
 
 def format_comparison(result: dict) -> str:
@@ -507,6 +544,7 @@ def format_comparison(result: dict) -> str:
             lines += _watch_lines(entry)
     for kind, title in _SECTIONS:
         lines += _section_lines(result["changes"], kind, title)
+    lines += _swap_lines(result["changes"])
     return "\n".join(lines)
 
 
