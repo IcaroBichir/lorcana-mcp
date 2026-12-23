@@ -310,10 +310,9 @@ def compare_collections(old_csv: str, new_csv: str, deck_paths: list[str] | None
 
     decks: list[dict] = []
     if deck_paths:
-        # Owned counts for decks follow the other deck tools: quest-only never counts.
-        old_owned = _counts(group_cards(old_rows))
-        new_owned = _counts(group_cards(new_rows))
-        decks = [deck_progress(p, old_owned, new_owned) for p in deck_paths]
+        # The same cards as the totals: group_cards on its own would drop every
+        # quest reprint from a file that isn't enriched.
+        decks = [deck_progress(p, _counts(old), _counts(new)) for p in deck_paths]
     missing = [e for d in decks for e in d.get("missing", [])]
     priced = None
     if missing:

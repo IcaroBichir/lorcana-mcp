@@ -214,3 +214,15 @@ def test_tool_gives_a_message_for_bad_input_and_writes_nothing(tmp_path):
                                                watchlist=str(tmp_path / "w.txt"))
     assert "No card or printing changed." in _call(old_csv=good, new_csv=good)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_a_raw_export_keeps_quest_reprints_in_deck_counts(tmp_path):
+    reprint = _row("Elsa - Snow Queen", 1, set_name="Illumineer's Quest: Deep Trouble")
+    deck = tmp_path / "deck.txt"
+    deck.write_text("1x Elsa - Snow Queen\n")
+    enriched = _export(tmp_path, "old.csv", [reprint])
+    raw = _export(tmp_path, "new.csv", [reprint], columns=_COLUMNS[:-2])
+    for old, new in ((enriched, raw), (raw, enriched)):
+        (progress,) = cd.compare_collections(old, new, deck_paths=[str(deck)])["decks"]
+        assert (progress["had"], progress["have"]) == (1, 1)
+        assert (progress["filled"], progress["lost"], progress["missing"]) == ([], [], [])
