@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from lorcana_mcp.draw_odds import deck_copies, draw_odds_report, probability
+from lorcana_mcp.draw_odds import _percent, deck_copies, draw_odds_report, probability
 from lorcana_mcp.server import mcp
 
 
@@ -284,6 +284,26 @@ def test_the_reply_says_what_cannot_happen_and_what_was_left_out():
 def test_deck_list_wins_over_deck_path(tmp_path):
     reply = _call(cards=["Stitch"], deck_list=_DECK, deck_path=str(tmp_path / "missing.md"))
     assert "Copies counted: 11 in 60 cards." in reply
+
+
+@pytest.mark.parametrize("chance, shown", [
+    (Fraction(0), "0.00%"), (Fraction(1), "100.00%"),
+    (Fraction(1, 10**9), "<0.01%"), (1 - Fraction(1, 10**20), ">99.99%"),
+])
+def test_a_possibility_is_never_rounded_away(chance, shown):
+    assert _percent(chance) == shown
+
+
+def test_a_near_certainty_is_not_shown_as_certain():
+    reply = _call(copies=42, mulligan=7, on_play=False, by_turn=8)
+    assert "**>99.99%**" in reply and "100.00%" not in reply
+
+
+def test_a_late_turn_gets_its_own_row():
+    reply = _call(copies=4, by_turn=12)
+    assert "| 12 | 11 |" in reply and "| 9 |" not in reply
+    assert "whole deck" not in reply
+    assert "drawn the whole deck" in _call(copies=4, by_turn=1_000_000_000)
 
 
 def test_tool_reports_a_missing_file(tmp_path):

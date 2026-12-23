@@ -70,14 +70,15 @@ def probability(deck_size: int, copies: int, min_copies: int = 1, turn: int = 0,
 
 
 def odds_table(deck_size: int, columns: list[int], min_copies: int,
-               on_play: bool, mulligan: int) -> list[dict]:
-    """One row for the opening hand and each of turns 1 to 8, with the chance
-    for each number of copies in `columns`."""
+               on_play: bool, mulligan: int, by_turn: int = 0) -> list[dict]:
+    """One row for the opening hand, each of turns 1 to 8 and `by_turn` if
+    later, with the exact chance for each number of copies in `columns`."""
+    turns = list(range(TABLE_TURNS + 1)) + ([by_turn] if by_turn > TABLE_TURNS else [])
     return [{
         "turn": turn,
         "draws": min(draws_by_turn(turn, on_play), deck_size - OPENING_HAND),
-        "odds": [float(probability(deck_size, k, min_copies, turn, on_play, mulligan)) for k in columns],
-    } for turn in range(TABLE_TURNS + 1)]
+        "odds": [probability(deck_size, k, min_copies, turn, on_play, mulligan) for k in columns],
+    } for turn in turns]
 
 
 # ── Finding the wanted cards in a deck ──────────────────────────────────────────
@@ -223,24 +224,24 @@ def draw_odds_report(cards: list[str] | str = "", deck_text: str = "", min_copie
     size, wanted = report["deck_size"], report["copies"]
     columns = sorted({k for k in _TABLE_COPIES + (wanted,) if 0 < k <= size})
 
-    def asked(alter: int) -> float:
-        return float(probability(size, wanted, min_copies, by_turn, on_play, alter))
+    def asked(alter: int) -> Fraction:
+        return probability(size, wanted, min_copies, by_turn, on_play, alter)
 
     report.update(
         names=names, max_cost=max_cost, min_copies=min_copies, by_turn=by_turn, on_play=on_play, mulligan=mulligan,
         answer=asked(mulligan), answer_without_mulligan=asked(0),
-        columns=columns, table=odds_table(size, columns, min_copies, on_play, mulligan),
+        columns=columns, table=odds_table(size, columns, min_copies, on_play, mulligan, by_turn),
     )
     return report
 
 
-def _percent(chance: float) -> str:
+def _percent(chance: Fraction) -> str:
     """Two decimals, never rounding a possibility to 0% or 100%."""
     if 0 < chance < 0.00005:
         return "<0.01%"
     if 0.99995 <= chance < 1:
         return ">99.99%"
-    return f"{chance * 100:.2f}%"
+    return f"{float(chance) * 100:.2f}%"
 
 
 _MAX_NAMES_IN_SENTENCE = 3
