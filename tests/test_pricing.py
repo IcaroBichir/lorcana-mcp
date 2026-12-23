@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -33,9 +34,13 @@ _GROUPS = [{"groupId": 1, "name": "Set One", "abbreviation": "1"},
            {"groupId": 2, "name": "Set Two", "abbreviation": "2"}]
 
 
+def _many_groups(count):
+    return [{"groupId": i, "name": f"Set {i}", "abbreviation": str(i)} for i in range(count)]
+
+
 def _feed(down=()):
     """A fake tcgcsv.com with one card (product 10 or 20) and one sealed product per set."""
-    def fetch(url):
+    def fetch(url, timeout):
         path = url.split("/71/")[1]
         if path in down:
             raise OSError("down")
@@ -129,8 +134,43 @@ class TestFetchPriceTable:
                 fetch_price_table()
             assert fetch.called
 
+    def test_sets_download_in_parallel_with_a_short_timeout(self):
+        together = threading.Barrier(4, timeout=5)  # breaks unless 4 sets run at once
+        timeouts = []
+
+        def fetch(url, timeout):
+            timeouts.append(timeout)
+            if url.endswith("groups"):
+                return json.dumps({"results": _many_groups(4)}).encode()
+            if url.endswith("products"):
+                together.wait()
+            return b'{"results": []}'
+
+        with patch("lorcana_mcp.pricing._fetch", side_effect=fetch):
+            assert len(pricing._download_sets(_many_groups(4))) == 4
+            pricing._results("groups")
+        assert set(timeouts) == {15}
+
+    def test_gives_up_when_a_whole_batch_of_sets_fails(self):
+        def fetch(url, timeout):
+            if url.endswith("groups"):
+                return json.dumps({"results": _many_groups(20)}).encode()
+            raise TimeoutError
+
+        with patch("lorcana_mcp.pricing._fetch", side_effect=fetch) as calls:
+            with pytest.raises(PricesUnavailable):
+                fetch_price_table()
+        assert calls.call_count == 1 + 4
+
+    def test_cache_is_written_once_from_the_calling_thread(self):
+        writers = []
+        with _feed(), patch("lorcana_mcp.pricing._cache.set",
+                            side_effect=lambda *a, **k: writers.append(threading.current_thread())):
+            fetch_price_table()
+        assert writers == [threading.current_thread()]
+
     def test_ink_drop_tokens_have_prices_without_a_number(self):
-        def fetch(url):
+        def fetch(url, timeout):
             if url.endswith("groups"):
                 return json.dumps({"results": _GROUPS[:1]}).encode()
             return json.dumps({"results": [{"productId": 7, "name": "Ink Drop", "extendedData": [],

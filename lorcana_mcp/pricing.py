@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 
@@ -30,6 +31,8 @@ SOURCE = "TCGplayer market price (via tcgcsv.com)"
 
 _BASE_URL = "https://tcgcsv.com/tcgplayer/71"  # 71 = Disney Lorcana
 _TABLE_KEY = "tcgplayer_price_table"
+_TIMEOUT = 15  # seconds per request; these files are small
+_PARALLEL = 4  # sets downloaded at the same time
 _NOTE_RE = re.compile(r"\(([^)]*)\)\s*$")
 # Notes on set products that are still the same playable card. "(Oversized)",
 # for one, is not.
@@ -85,7 +88,7 @@ def saved_printing(row: dict) -> Printing | None:
 # ── Download ───────────────────────────────────────────────────────────────────
 
 def _results(path: str) -> list[dict]:
-    return json.loads(_fetch(f"{_BASE_URL}/{path}"))["results"]
+    return json.loads(_fetch(f"{_BASE_URL}/{path}", timeout=_TIMEOUT))["results"]
 
 
 def _set_products(group: dict) -> dict[str, dict]:
@@ -109,6 +112,28 @@ def _set_products(group: dict) -> dict[str, dict]:
     return products
 
 
+def _try_set(group: dict) -> dict[str, dict] | None:
+    try:
+        return _set_products(group)
+    except Exception:
+        return None
+
+
+def _download_sets(groups: list[dict]) -> dict[str, dict]:
+    """{set name: products} for every set that could be downloaded, a few at a
+    time. Stops early once a whole batch fails, since the rest would too."""
+    downloaded: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=_PARALLEL) as pool:
+        for start in range(0, len(groups), _PARALLEL):
+            batch = groups[start:start + _PARALLEL]
+            results = list(pool.map(_try_set, batch))
+            if all(products is None for products in results):
+                break
+            downloaded.update((group["name"], products) for group, products in zip(batch, results)
+                              if products is not None)
+    return downloaded
+
+
 def _products_of(table: dict, set_name: str) -> dict[str, dict]:
     return {pid: p for pid, p in table["products"].items() if p["set_name"] == set_name}
 
@@ -119,27 +144,23 @@ def _refresh_table(old: dict) -> dict:
     now = _cache.now()
     try:
         groups = [g for g in _results("groups") if g.get("name")]
-        reachable = True
+        due = [g for g in groups if now - old["fetched"].get(g["name"], 0) > _cache._TTL]
+        downloaded = _download_sets(due)
     except Exception:
-        groups, reachable = old["groups"], False
+        groups, downloaded = old["groups"], {}
     table = {"groups": groups, "products": {}, "fetched": {}, "stale_sets": {}, "failed_sets": []}
-    for group in groups:
-        name = group["name"]
+    for name in (g["name"] for g in groups):
         fetched = old["fetched"].get(name)
-        if fetched is None or now - fetched > _cache._TTL:
-            try:
-                if not reachable:
-                    raise PricesUnavailable
-                table["products"].update(_set_products(group))
-                table["fetched"][name] = now
-                continue
-            except Exception:
-                if fetched is None:
-                    table["failed_sets"].append(name)
-                    continue
+        if name in downloaded:
+            table["products"].update(downloaded[name])
+            table["fetched"][name] = now
+        elif fetched is None:
+            table["failed_sets"].append(name)
+        else:
+            table["products"].update(_products_of(old, name))
+            table["fetched"][name] = fetched
+            if now - fetched > _cache._TTL:
                 table["stale_sets"][name] = date.fromtimestamp(fetched).isoformat()
-        table["products"].update(_products_of(old, name))
-        table["fetched"][name] = fetched
     return table
 
 

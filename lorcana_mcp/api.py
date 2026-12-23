@@ -465,10 +465,10 @@ def enrich_from_lj(c: dict) -> tuple:
 
 # ── API fetch + lookup builders ────────────────────────────────────────────────
 
-def _fetch(url: str) -> bytes:
+def _fetch(url: str, timeout: float = 60) -> bytes:
     # Some hosts (tcgcsv.com) reject the default "Python-urllib/x.y" UA with a 401.
     req = urllib.request.Request(url, headers={"User-Agent": "lorcana-mcp/1.0"})
-    return urllib.request.urlopen(req, timeout=60).read()
+    return urllib.request.urlopen(req, timeout=timeout).read()
 
 
 def fetch_lorcana_api() -> list[dict]:
