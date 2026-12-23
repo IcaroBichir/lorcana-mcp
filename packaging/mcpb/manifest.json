@@ -38,7 +38,8 @@
     { "name": "build_deck", "description": "Assemble a legal, curve-balanced ~60-card decklist for an ink pair or Format Coconut, in collection / ideal / market mode — optionally around a theme (Princess, Detective, a character name) or including not-yet-released preview sets." },
     { "name": "build_sealed_deck", "description": "Build the best 40-card Sealed / prerelease deck from an opened card pool — card names or collector numbers (so a photo works), no ink or copy limit, splashing only when needed, with a sideboard list." },
     { "name": "analyze_game_log", "description": "Review a duels.ink game from its pasted game log: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips; pass your deck list for deck-specific ones." },
-    { "name": "get_meta", "description": "Return a hand-maintained Core Constructed metagame snapshot — each two-ink pair's tier, rough share, and style, plus recent tournament results; with event= returns that tournament's full standings and decklists." }
+    { "name": "get_meta", "description": "Return a hand-maintained Core Constructed metagame snapshot — each two-ink pair's tier, rough share, and style, plus recent tournament results; with event= returns that tournament's full standings and decklists." },
+    { "name": "rank_meta_decks", "description": "Rank the bundled tournament decks by how close your collection is to building each one: cards you own, can borrow, already use in other decks, and are missing, with the cost to finish." }
   ],
   "compatibility": {
     "claude_desktop": ">=0.10.0",
