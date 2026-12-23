@@ -7,13 +7,14 @@ import json
 import re
 import sys
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import cache as _cache
 from .names import name_key, strip_promo_suffix
 
 _FALLBACK_LJ_PATH = Path(__file__).parent / "data" / "allcards_fallback.json.gz"
-_fallback_lj_warned = False
+_offline_lj_warned = False
 
 # ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -481,55 +482,66 @@ def fetch_lorcana_api() -> list[dict]:
 
 
 def _load_fallback_lorcana_json() -> dict | None:
-    """The gzipped LorcanaJSON snapshot bundled in the package (data/), used
-    only when the live fetch fails and there is no earlier download to use.
-    Warns once per process about staleness. Returns None if the bundled file is missing or unreadable."""
-    global _fallback_lj_warned
+    """The gzipped LorcanaJSON snapshot bundled in the package (data/), or
+    None if the file is missing or unreadable."""
     try:
         with gzip.open(_FALLBACK_LJ_PATH, "rt", encoding="utf-8") as f:
             data = json.load(f)
-        if "cards" not in data or "sets" not in data:
-            return None
     except Exception:
         return None
-    if not _fallback_lj_warned:
-        gen = (data.get("metadata") or {}).get("generatedOn", "unknown date")
-        print(
-            f"[lorcana-mcp] LorcanaJSON fetch failed — falling back to the bundled "
-            f"card snapshot (generated {gen}). It may not include the newest set; "
-            f"the live data is tried again every few minutes.",
-            file=sys.stderr, flush=True,
-        )
-        _fallback_lj_warned = True
-    return data
+    return data if "cards" in data and "sets" in data else None
 
 
-def _load_expired_lorcana_json() -> dict | None:
-    """The last LorcanaJSON download, however old, or None if there is none."""
+def _snapshot_time(snapshot: dict) -> float:
+    """When the bundled snapshot was generated (Unix time, 0 if unknown)."""
+    try:
+        generated = datetime.fromisoformat(snapshot["metadata"]["generatedOn"])
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+    return (generated if generated.tzinfo else generated.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _offline_lorcana_json() -> tuple[dict, float] | None:
+    """(card data, when it dates from) for use when LorcanaJSON is down: the
+    last download, however old, or the bundled snapshot if that is newer.
+    Says which one on stderr, once per process. None if there is neither."""
+    global _offline_lj_warned
+    choices = []
     cards = _cache.get("lorcana_json", allow_expired=True)
     sets = _cache.get("lorcana_json_sets", allow_expired=True)
-    if cards is None or sets is None:
+    if cards is not None and sets is not None:
+        choices.append((_cache.saved_at("lorcana_json") or 0.0, "your last download",
+                        {"cards": cards, "sets": sets}))
+    snapshot = _load_fallback_lorcana_json()
+    if snapshot:
+        choices.append((_snapshot_time(snapshot), "the snapshot bundled with this package", snapshot))
+    if not choices:
         return None
-    print("[lorcana-mcp] LorcanaJSON fetch failed — using the last downloaded card data.",
-          file=sys.stderr, flush=True)
-    return {"cards": cards, "sets": sets}
+    when, source, data = max(choices, key=lambda c: c[0])
+    if not _offline_lj_warned:
+        day = datetime.fromtimestamp(when, timezone.utc).date()
+        print(f"[lorcana-mcp] LorcanaJSON fetch failed — using {source} ({day}). It may not "
+              "include the newest set; the live data is tried again every few minutes.",
+              file=sys.stderr, flush=True)
+        _offline_lj_warned = True
+    return data, when
 
 
 def _fetch_lorcana_json_full() -> dict:
     """Fetch the raw LorcanaJSON payload and populate both the cards and
     sets-metadata cache entries from a single network call.
 
-    If the fetch fails, use the last download even if it has expired, or else
-    the bundled snapshot (see _load_fallback_lorcana_json). Either stand-in is
-    kept only for a few minutes, so the live data is tried again soon."""
+    If the fetch fails, use older data (see _offline_lorcana_json), kept only
+    for a few minutes so the live data is tried again soon."""
     lifetime = {}
     try:
         data = json.loads(_fetch("https://lorcanajson.org/files/current/en/allCards.json"))
     except Exception:
-        data = _load_expired_lorcana_json() or _load_fallback_lorcana_json()
-        if data is None:
+        offline = _offline_lorcana_json()
+        if offline is None:
             raise
-        lifetime = {"ttl": _cache.SHORT_TTL}
+        data, when = offline
+        lifetime = {"ttl": _cache.SHORT_TTL, "saved_at": when}
     _cache.set("lorcana_json", data["cards"], **lifetime)
     _cache.set("lorcana_json_sets", data["sets"], **lifetime)
     return data

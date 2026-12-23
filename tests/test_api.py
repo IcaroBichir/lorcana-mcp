@@ -942,9 +942,9 @@ class TestOutages:
         return json.dumps({"cards": [{"fullName": name, "setCode": "1", "number": 1}],
                            "sets": {"1": {"name": "The First Chapter"}}}).encode()
 
-    def test_expired_download_beats_snapshot_and_live_is_retried_soon(self, temp_cache):
+    def test_newer_expired_download_beats_snapshot_and_live_is_retried_soon(self, temp_cache):
         with patch("lorcana_mcp.cache.time") as t:
-            t.time.return_value = 1_000_000.0
+            t.time.return_value = 4_000_000_000.0  # long after the snapshot
             with patch("lorcana_mcp.api._fetch", return_value=self._payload("Marker")):
                 fetch_lorcana_json()
             t.time.return_value += 25 * 3600
@@ -955,6 +955,22 @@ class TestOutages:
             t.time.return_value += temp_cache.SHORT_TTL + 1
             with patch("lorcana_mcp.api._fetch", return_value=self._payload("Fresh")):
                 assert fetch_lorcana_json()[0]["fullName"] == "Fresh"
+
+    def test_newer_snapshot_beats_an_old_download(self, temp_cache):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 1_700_000_000.0  # 2023, long before the snapshot
+            with patch("lorcana_mcp.api._fetch", return_value=self._payload("Marker")):
+                fetch_lorcana_json()
+            t.time.return_value = 4_000_000_000.0
+            with patch("lorcana_mcp.api._fetch", side_effect=_down):
+                assert len(fetch_lorcana_json()) > 2000
+
+    def test_stand_in_keeps_its_own_date(self, temp_cache):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 4_000_000_000.0
+            with patch("lorcana_mcp.api._fetch", side_effect=_down):
+                fetch_lorcana_json()
+            assert temp_cache.saved_at("lorcana_json") < 2_000_000_000
 
     def test_snapshot_is_only_kept_briefly(self, temp_cache):
         with patch("lorcana_mcp.cache.time") as t:

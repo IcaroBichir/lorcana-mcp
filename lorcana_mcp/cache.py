@@ -68,8 +68,12 @@ def _load(path: Path) -> dict | None:
     return entry
 
 
+def now() -> float:
+    return time.time()
+
+
 def _expired(entry: dict) -> bool:
-    return time.time() - entry["ts"] > entry["ttl"]
+    return now() - entry["ts"] > entry["ttl"]
 
 
 def _write_file(path: Path, text: str) -> None:
@@ -95,12 +99,21 @@ def get(key: str, allow_expired: bool = False) -> dict | list | None:
     return entry["cards"]
 
 
-def set(key: str, cards: dict | list, ttl: float | None = None) -> None:
-    """Store data for `ttl` seconds (default 24h). If the directory can't be
+def saved_at(key: str) -> float | None:
+    """When the cached data was downloaded (Unix time), or None if missing."""
+    entry = _load(_path(key))
+    return entry["ts"] if entry else None
+
+
+def set(key: str, cards: dict | list, ttl: float | None = None,
+        saved_at: float | None = None) -> None:
+    """Store data for `ttl` seconds from now (default 24h). Pass `saved_at`
+    when the data itself is older than this call. If the directory can't be
     written, the data is still kept in memory for this process."""
     global _write_warned
     path = _path(key)
-    entry = {"ts": time.time(), "ttl": _TTL if ttl is None else ttl, "cards": cards}
+    ts = now() if saved_at is None else saved_at
+    entry = {"ts": ts, "ttl": now() - ts + (_TTL if ttl is None else ttl), "cards": cards}
     try:
         _write_file(path, json.dumps(entry))
     except OSError as e:
@@ -124,14 +137,27 @@ def _read_old_file() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _delete(path: Path) -> bool:
+    """Delete one file. False (with a warning) if that isn't allowed."""
+    try:
+        path.unlink(missing_ok=True)
+    except NotADirectoryError:
+        pass  # the cache folder itself doesn't exist
+    except OSError as e:
+        print(f"[lorcana-mcp] Can't delete {path} ({e}).", file=sys.stderr, flush=True)
+        return False
+    return True
+
+
 def clear() -> int:
     """Delete every entry, the old single cache file included. Returns how
     many entries were removed."""
-    files = _entry_files()
-    count = len(files) + len(_read_old_file())
-    for path in [*files, *_entries_dir().glob("*.tmp"), _CACHE_FILE]:
-        if path.exists():
-            path.unlink(missing_ok=True)
+    old = len(_read_old_file())
+    count = sum(_delete(path) for path in _entry_files())
+    for path in _entries_dir().glob("*.tmp"):
+        _delete(path)
+    if _delete(_CACHE_FILE):
+        count += old
     _memory.clear()
     return count
 

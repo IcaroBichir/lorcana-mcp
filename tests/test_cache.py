@@ -227,6 +227,27 @@ def test_custom_ttl_and_allow_expired():
         assert c.get("short", allow_expired=True) == [1]
 
 
+def test_saved_at_keeps_the_age_of_older_data():
+    from lorcana_mcp import cache as c
+    with patch("lorcana_mcp.cache.time") as t:
+        t.time.return_value = 1_000_000.0
+        c.set("old", [1], ttl=c.SHORT_TTL, saved_at=5_000.0)
+        assert c.saved_at("old") == 5_000.0
+        t.time.return_value += c.SHORT_TTL - 1
+        assert c.get("old") == [1]
+        t.time.return_value += 2
+        assert c.get("old") is None
+    assert c.saved_at("missing") is None
+
+
+def test_clear_in_a_read_only_folder_warns_instead_of_failing(capsys):
+    from lorcana_mcp import cache as c
+    c.set("k", [1])
+    with patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
+        assert c.clear() == 0
+    assert "Can't delete" in capsys.readouterr().err
+
+
 # ── the old single-file cache ──────────────────────────────────────────────────
 
 def test_old_single_file_is_counted_and_cleared():
