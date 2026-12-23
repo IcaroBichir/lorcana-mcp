@@ -4,10 +4,16 @@ import click
 from importlib.metadata import version as _pkg_version
 
 
-@click.group()
+@click.group(invoke_without_command=True)
 @click.version_option(version=_pkg_version("lorcana-mcp"), prog_name="lorcana-mcp")
-def cli() -> None:
-    """Lorcana MCP server — connect Claude to your Disney Lorcana collection."""
+@click.pass_context
+def cli(ctx: click.Context) -> None:
+    """Lorcana MCP server — connect Claude to your Disney Lorcana collection.
+
+    With no command, starts the server (same as `serve`).
+    """
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(serve)
 
 
 @cli.command()
