@@ -1259,21 +1259,43 @@ def _unresolved_hint(entry: dict) -> str:
     return f" —{hint}" if hint else ""
 
 
+def _check_line(verdict: bool | None, label: str, problems: list[str]) -> str:
+    """One legality line. An unconfirmed check (None) gets "?", never "✓"."""
+    mark = {True: "✓", False: "✗", None: "?"}[verdict]
+    return f"  {mark} {label}" + (" — " + "; ".join(problems) if problems else "")
+
+
+def _legality_lines(result: dict) -> list[str]:
+    """analyze_deck's Core Constructed legality section."""
+    legality = result["legality"]
+    names, cards = len(result["unresolved"]), result["unresolved_cards"]
+    unchecked = [f"{names} unrecognized name(s) not checked"] if names else []
+
+    over = ", ".join(f"{n}x {c} (max {legality['copy_limits'][c]})" for c, n in legality["over_limit_cards"])
+    banned = ", ".join(legality["banned_cards"])
+    inks = ", ".join(legality["ink_colors_used"]) or "—"
+    illegal, unknown = ", ".join(legality["not_core_legal"]), ", ".join(legality["core_unknown"])
+    if legality["core_checked"]:
+        core = _check_line(
+            legality["core_legal"], "Every card is Core-legal today",
+            [f"not legal: {illegal}"] * bool(illegal)
+            + [f"not in the legality data, so not checked: {unknown}"] * bool(unknown) + unchecked)
+    else:
+        core = "  ? Core-legal cards: not checked (couldn't get duels.ink legality data)"
+    return [
+        _check_line(legality["min_60_cards"], f"Minimum 60 cards ({result['total_cards']} counted)",
+                    [f"{cards} unrecognized card(s) not counted"] * bool(names)),
+        _check_line(legality["max_4_copies"], "Copy limits (4 per card unless the card says otherwise)",
+                    [f"over limit: {over}"] * bool(over) + unchecked),
+        _check_line(legality["two_ink_colors_or_fewer"], f"At most 2 ink colors (used: {inks})", unchecked),
+        _check_line(legality["no_banned_cards"], "No banned cards",
+                    [f"banned: {banned}"] * bool(banned) + unchecked),
+        core,
+    ]
+
+
 def _sideboard_note(count: int) -> str:
     return f"_Left out {count} card(s) listed under a Sideboard/Maybeboard header._"
-
-
-def _core_legal_line(legality: dict) -> str:
-    """analyze_deck's "is every card Core-legal today" line."""
-    if not legality["core_checked"]:
-        return "? Core-legal cards: not checked (couldn't get duels.ink legality data)"
-    problems = []
-    if legality["not_core_legal"]:
-        problems.append("not legal: " + ", ".join(legality["not_core_legal"]))
-    if legality["core_unknown"]:
-        problems.append("not in the legality data, so not checked: " + ", ".join(legality["core_unknown"]))
-    mark = {True: "✓", False: "✗", None: "?"}[legality["core_legal"]]
-    return f"{mark} Every card is Core-legal today" + (" — " + "; ".join(problems) if problems else "")
 
 
 @mcp.tool()
@@ -1303,9 +1325,9 @@ def analyze_deck(deck_list: str) -> str:
     Behavior: a line counts only if it is a card's exact full name (case,
     accents and punctuation don't matter), or a character name that belongs to
     a single card. Anything else is listed as unrecognized with up to 3
-    suggestions, never swapped for a similar card. Unrecognized lines count
-    toward the card total but not toward any other stat or check, so fix them
-    before trusting the numbers. The check is Core only and doesn't say whether
+    suggestions, never swapped for a similar card. Unrecognized lines aren't
+    counted in any stat, and while there are any, a check that finds no problem
+    shows "?" instead of "✓". The check is Core only and doesn't say whether
     cards survive the *next* rotation; for that, build with
     `build_deck(rotation_safe=True)`.
 
@@ -1324,7 +1346,7 @@ def analyze_deck(deck_list: str) -> str:
         duels_lookup = None
     result = _analyze_deck(deck_list, duels_lookup)
 
-    if result["total_cards"] == 0:
+    if not (result["entries"] or result["unresolved"] or result["sideboard_cards"]):
         return "No cards found in deck list. Expected one card per line, e.g. \"4x Goofy - Musketeer\"."
 
     curve = result["curve"]
@@ -1337,25 +1359,6 @@ def analyze_deck(deck_list: str) -> str:
         f"  {t}: {n}" for t, n in sorted(result["type_counts"].items(), key=lambda x: -x[1])
     ) or "  —"
 
-    legality = result["legality"]
-    legality_lines = [
-        f"  {'✓' if legality['min_60_cards'] else '✗'} Minimum 60 cards ({result['total_cards']} total)",
-        f"  {'✓' if legality['max_4_copies'] else '✗'} Copy limits (4 per card unless the card says otherwise)"
-        + ("" if legality["max_4_copies"] else
-           " — over limit: " + ", ".join(
-               f"{n}x {c} (max {legality['copy_limits'][c]})" for c, n in legality["over_limit_cards"])),
-        f"  {'✓' if legality['two_ink_colors_or_fewer'] else '✗'} At most 2 ink colors"
-        + f" (used: {', '.join(legality['ink_colors_used']) or '—'})",
-        f"  {'✓' if legality['no_banned_cards'] else '✗'} No banned cards"
-        + ("" if legality["no_banned_cards"] else
-           " — banned: " + ", ".join(legality["banned_cards"])),
-        "  " + _core_legal_line(legality),
-    ]
-    if result["unresolved"]:
-        legality_lines.append(
-            f"  ? {len(result['unresolved'])} unrecognized name(s) below: only counted in the card total"
-        )
-
     lines = [
         f"**Deck analysis** — {result['total_cards']} cards ({result['unique_cards']} unique)\n",
         f"Ink curve: {curve_line}",
@@ -1366,12 +1369,12 @@ def analyze_deck(deck_list: str) -> str:
         "\nCard types:",
         type_lines,
         "\nCore Constructed legality:",
-        "\n".join(legality_lines),
+        "\n".join(_legality_lines(result)),
     ]
 
     if result["unresolved"]:
         lines.append(
-            "\nUnrecognized card names (counted in the card total only):\n" +
+            "\nUnrecognized card names (not counted or checked above):\n" +
             "\n".join(f"  {u['qty']}x {u['name']}{_unresolved_hint(u)}" for u in result["unresolved"])
         )
     if result["sideboard_cards"]:

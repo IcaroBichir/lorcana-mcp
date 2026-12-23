@@ -177,9 +177,16 @@ def _resolve_deck(deck_text: str) -> tuple[list[tuple[dict, int]], list[dict], i
     return [(card, qty) for card, qty in resolved.values()], unresolved, sum(q for q, _ in side)
 
 
-def _core_check(cards: list[dict], duels_lookup: dict | None) -> dict:
+def _verdict(ok: bool, complete: bool) -> bool | None:
+    """A check's result: False if it failed on the cards we know, None if it
+    didn't but some lines are unknown, True only when everything was checked."""
+    return False if not ok else (True if complete else None)
+
+
+def _core_check(cards: list[dict], duels_lookup: dict | None, complete: bool) -> dict:
     """Which cards are legal in Core today. `core_legal` is None when that
-    can't be fully confirmed: no legality data, or a card duels.ink doesn't list."""
+    can't be fully confirmed: no legality data, a card duels.ink doesn't list,
+    or deck lines that weren't recognized (`complete` is False)."""
     if not duels_lookup:
         return {"core_checked": False, "core_legal": None, "not_core_legal": [], "core_unknown": []}
     illegal, unknown = [], []
@@ -194,7 +201,7 @@ def _core_check(cards: list[dict], duels_lookup: dict | None) -> dict:
             unknown.append(name)
     return {
         "core_checked": True,
-        "core_legal": False if illegal else (None if unknown else True),
+        "core_legal": _verdict(not illegal, complete and not unknown),
         "not_core_legal": illegal,
         "core_unknown": unknown,
     }
@@ -210,14 +217,18 @@ def analyze_deck(deck_text: str, duels_lookup: dict | None = None) -> dict:
     Returns a dict with keys: total_cards, unique_cards, curve (dict bracket->qty),
     inkable_count, uninkable_count, color_counts (dict color->qty),
     type_counts (dict type->qty), lore_per_turn, legality (dict of checks),
-    unresolved (list of {name, qty, suggestions}), entries (list of resolved
-    card rows). total_cards and unique_cards include unresolved lines; the
-    other stats don't.
+    entries (list of resolved card rows), unresolved (list of {name, qty,
+    suggestions}), unresolved_cards and sideboard_cards (card counts). Nothing
+    but the last three includes unresolved lines or the sideboard.
+
+    Each legality check is True, False, or None when it can't be confirmed
+    because some lines weren't recognized.
     """
     resolved, unresolved, sideboard_cards = _resolve_deck(deck_text)
+    complete = bool(resolved) and not unresolved
 
-    total_cards = sum(q for _, q in resolved) + sum(u["qty"] for u in unresolved)
-    unique_cards = len(resolved) + len(unresolved)
+    total_cards = sum(q for _, q in resolved)
+    unresolved_cards = sum(u["qty"] for u in unresolved)
 
     curve: dict[str, int] = {"1-2": 0, "3-4": 0, "5-6": 0, "7+": 0}
     inkable_count = 0
@@ -272,20 +283,21 @@ def analyze_deck(deck_text: str, duels_lookup: dict | None = None) -> dict:
         })
 
     legality = {
-        "min_60_cards": total_cards >= 60,
-        "max_4_copies": not over_limit,
+        # Enough unrecognized cards could still make a legal 60.
+        "min_60_cards": total_cards >= 60 or (None if total_cards + unresolved_cards >= 60 else False),
+        "max_4_copies": _verdict(not over_limit, complete),
         "over_limit_cards": over_limit,
         "copy_limits": copy_limits,
-        "two_ink_colors_or_fewer": len(all_colors) <= 2,
+        "two_ink_colors_or_fewer": _verdict(len(all_colors) <= 2, complete),
         "ink_colors_used": sorted(all_colors),
-        "no_banned_cards": not banned,
+        "no_banned_cards": _verdict(not banned, complete),
         "banned_cards": banned,
-        **_core_check([card for card, _ in resolved], duels_lookup),
+        **_core_check([card for card, _ in resolved], duels_lookup, complete),
     }
 
     return {
         "total_cards": total_cards,
-        "unique_cards": unique_cards,
+        "unique_cards": len(resolved),
         "curve": curve,
         "inkable_count": inkable_count,
         "uninkable_count": uninkable_count,
@@ -294,6 +306,7 @@ def analyze_deck(deck_text: str, duels_lookup: dict | None = None) -> dict:
         "lore_per_turn": lore_per_turn,
         "legality": legality,
         "unresolved": unresolved,
+        "unresolved_cards": unresolved_cards,
         "sideboard_cards": sideboard_cards,
         "entries": entries,
     }

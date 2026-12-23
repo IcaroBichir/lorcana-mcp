@@ -162,7 +162,8 @@ class TestAnalyzeDeck:
         use_cards()
         result = analyze_deck("4x Totally Fake Card")
         assert result["unresolved"] == [{"name": "Totally Fake Card", "qty": 4, "suggestions": []}]
-        assert result["total_cards"] == 4
+        assert result["total_cards"] == 0
+        assert result["unresolved_cards"] == 4
         assert result["curve"] == {"1-2": 0, "3-4": 0, "5-6": 0, "7+": 0}
 
     def test_over_4_copies_flagged(self, use_cards):
@@ -230,6 +231,34 @@ class TestAnalyzeDeck:
         new = analyze_deck("4x Brand New", duels)["legality"]
         assert new["core_legal"] is None and new["core_unknown"] == ["Brand New"]
         assert analyze_deck("4x Legal")["legality"]["core_checked"] is False
+
+    @pytest.mark.parametrize("deck", ["4x Legal\n4x Not A Card", "★"])
+    def test_unrecognized_lines_never_give_a_pass(self, use_cards, deck):
+        use_cards(_card("Legal", 2, "Item", True, ["Steel"]))
+        duels = build_duels_lookup([{"id": "9-1", "fullName": "Legal", "legality": ["core"]}])
+        legality = analyze_deck(deck, duels)["legality"]
+        for check in ("core_legal", "max_4_copies", "two_ink_colors_or_fewer", "no_banned_cards"):
+            assert legality[check] is None, check
+
+    def test_known_failure_wins_over_unrecognized_lines(self, use_cards):
+        use_cards(_card("My Adventure Book", 2, "Item", True, ["Amber"]))
+        duels = build_duels_lookup([{"id": "9-1", "fullName": "My Adventure Book", "legality": ["core"]}])
+        legality = analyze_deck("5x My Adventure Book\n1x Not A Card", duels)["legality"]
+        for check in ("core_legal", "max_4_copies", "no_banned_cards"):
+            assert legality[check] is False, check
+
+    def test_unrecognized_lines_do_not_count_toward_60(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        def minimum(deck):
+            return analyze_deck(deck)["legality"]["min_60_cards"]
+        assert minimum("My Deck\n59 Goofy - Musketeer") is None
+        assert minimum("My Deck\n60 Goofy - Musketeer") is True
+        assert minimum("My Deck\n40 Goofy - Musketeer") is False
+
+    def test_sideboard_left_out_and_counted(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = analyze_deck("4 Goofy - Musketeer\nSideboard\n2 Goofy - Musketeer")
+        assert (result["total_cards"], result["sideboard_cards"]) == (4, 2)
 
     def test_60_card_minimum(self, use_cards):
         use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))

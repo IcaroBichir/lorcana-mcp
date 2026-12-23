@@ -763,6 +763,12 @@ class TestAnalyzeDeckOutput:
     def test_copy_limit_shows_the_cards_own_limit(self):
         assert "3x The Glass Slipper (max 2)" in _analyze("3x The Glass Slipper", self._DUELS)
 
+    def test_unrecognized_line_turns_passes_into_question_marks(self):
+        out = _analyze("4x Dragon Fire\n4x Goofy Musketer", self._DUELS)
+        assert "✓" not in out
+        assert "? Every card is Core-legal today — 1 unrecognized name(s) not checked" in out
+        assert "4 unrecognized card(s) not counted" in out
+
     def test_sideboard_count_shown(self):
         out = _analyze("4x Dragon Fire\nSideboard\n3x Dragon Fire", self._DUELS)
         assert "Left out 3 card(s)" in out
