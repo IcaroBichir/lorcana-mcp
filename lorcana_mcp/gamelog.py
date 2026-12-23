@@ -49,6 +49,13 @@ _TURN_HDR = re.compile(r"\s*(--- Turn \d+ ---)\s*")
 _STEP_OPENERS = r"(?:Ready|Set|Draw) step|Game started|Moved \d|Your (?:turn|timer|starting) "
 
 
+# Words the log follows with a lower-case word. A player called "ted" must not
+# split "quested with".
+_LOG_WORDS = frozenset(
+    "quested challenged played shifted sang added activated chose revealed reordered discarded mulliganed "
+    "gained ended took looked looks dealt returned returns put moved draws was the next this from for with".split())
+
+
 def _any_of(words: Iterable[str]) -> str:
     return "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
 
@@ -59,7 +66,12 @@ def _split_glued(text: str, names: Iterable[str], labels: Iterable[str]) -> list
     labels = {"You", "Opponent", *labels}
     openers = rf"{_STEP_OPENERS}|(?:{_any_of(labels)})(?: [a-z]|: \"|'s (?:turn|timer|starting) )"
     seams = {m.start() for m in _CASE_SEAM.finditer(text)}
-    seams |= {m.start() for m in re.finditer(rf"(?<=[^\s(\"])(?={openers})", text)}
+    for m in re.finditer(rf"(?<=[^\s(\"])(?={openers})", text):
+        # The whole word around this spot, if the spot is inside one.
+        head = re.search(r"[a-z]*$", text[max(0, m.start() - 20):m.start()]).group()
+        tail = re.match(r"[a-z]*", text[m.start():m.start() + 20]).group()
+        if not tail or head + tail not in _LOG_WORDS:
+            seams.add(m.start())
     if names:
         seams |= {m.start() for m in re.finditer(rf"(?<=[^\s(\"'\-])(?={_any_of(names)})", text)}
         seams |= {m.end() for m in re.finditer(rf"(?:{_any_of(names)})(?=[A-Z])", text)}
@@ -111,17 +123,20 @@ def player_labels(text: str) -> list[str]:
 def _numbered(labels: list[str]) -> list[str]:
     """The two players as 1 and 2: by the number in their name, otherwise by
     who took the first turn."""
-    if labels[0] == "Player 2" or labels[-1] == "Player 1":
+    if labels[0] in ("2", "Player 2") or labels[-1] in ("1", "Player 1"):
         return labels[::-1]
     return labels
 
 
 def _pick_player(labels: list[str], player: str) -> str | None:
-    """The label `player` means: "1", "2" or a name."""
+    """The label `player` means: a name, or else "1" or "2"."""
     want = player.strip().casefold()
+    exact = next((n for n in labels if n.casefold() == want), None)
+    if exact:
+        return exact
     if want in ("1", "2") and len(labels) == 2:
         return _numbered(labels)[int(want) - 1]
-    return next((n for n in labels if want in (n.casefold(), n.casefold().removeprefix("player "))), None)
+    return next((n for n in labels if n.casefold() == f"player {want}"), None)
 
 
 def _reword(line: str, label: str, subject: str, possessive: str) -> str:
@@ -135,7 +150,8 @@ def _reword(line: str, label: str, subject: str, possessive: str) -> str:
 
 
 def _as_you_and_opponent(lines: list[str], me: str, labels: list[str]) -> list[str]:
-    for label in labels:
+    # Longest first, so "Ann" can't claim the lines of "Ann b".
+    for label in sorted(labels, key=len, reverse=True):
         words = ("You", "Your") if label == me else ("Opponent", "Opponent's")
         if label != words[0]:
             lines = [_reword(line, label, *words) for line in lines]

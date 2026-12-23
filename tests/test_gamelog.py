@@ -390,7 +390,8 @@ class TestPlayerNames:
         r = analyze_game_log(layout(named_log), card_index=all_cards, player=player)
         assert format_game_review(r) == format_game_review(open_r)
 
-    @pytest.mark.parametrize("names", [("Mary Ann", "Ann"), ("James", "xX_LeBron23X_Xx"), ("Stitch", "Lilo")])
+    @pytest.mark.parametrize("names", [("Mary Ann", "Ann"), ("James", "xX_LeBron23X_Xx"), ("Stitch", "Lilo"),
+                                       ("Ann", "Ann b"), ("Ann b", "Ann"), ("ted", "ed"), ("d", "e")])
     def test_any_pair_of_names(self, named_log, open_r, all_cards, layout, names):
         log = named_log.replace("Player 1", names[0]).replace("Player 2", names[1])
         assert player_labels(layout(log)) == list(names)
@@ -413,6 +414,12 @@ class TestPlayerNames:
         log = named_log.replace("Player 1", "X").replace("Player 2", "Player 1").replace("X", "Player 2")
         r = analyze_game_log(log, card_index=all_cards, player="2")
         assert r["state"].winner == YOU
+
+    def test_exact_name_beats_the_number(self, named_log, all_cards):
+        log = named_log.replace("Player 1", "X").replace("Player 2", "1").replace("X", "2")
+        assert analyze_game_log(log, card_index=all_cards, player="2")["state"].winner == YOU
+        assert analyze_game_log(log, card_index=all_cards, player="1")["state"].winner == OPP
+        assert 'player="1" for 1 or player="2" for 2' in analyze_game_log(log, card_index=all_cards)["error"]
 
     def test_only_the_opponent_is_named(self, open_log, open_r, all_cards):
         log = open_log.replace("Opponent", "Player 2")
