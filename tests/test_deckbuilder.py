@@ -666,13 +666,25 @@ class TestComputeCoconutSynergy:
 
 
 class TestEnsureCoconutAssociatedCard:
-    def test_noop_when_already_present(self):
+    def test_noop_when_already_at_the_cap(self):
         associated = _card("Scar - Finally King", 3, "Character", ["Steel"])
-        picks = [(associated, 2)]
+        picks = [(associated, 4)]
         result = ensure_coconut_associated_card(
             picks, [associated], "Scar - Finally King", max_copies_fn=lambda c: 4,
         )
         assert result == picks
+
+    def test_tops_up_a_partial_associated_card(self):
+        associated = _card("Scar - Finally King", 6, "Character", ["Steel"], strength=1, willpower=1, lore=1)
+        fillers = [_card(f"Filler {i}", 1, "Character", ["Steel"]) for i in range(5)]
+        picks = [(associated, 1)] + [(f, 1) for f in fillers]
+
+        result = ensure_coconut_associated_card(
+            picks, [associated, *fillers], "Scar - Finally King", max_copies_fn=lambda c: 4,
+        )
+
+        assert {c["fullName"]: q for c, q in result}["Scar - Finally King"] == 4
+        assert sum(q for _, q in result) == 6  # total held constant
 
     def test_forces_in_missing_card_trimming_weakest_picks(self):
         associated = _card("Scar - Finally King", 6, "Character", ["Steel"], strength=1, willpower=1, lore=1)

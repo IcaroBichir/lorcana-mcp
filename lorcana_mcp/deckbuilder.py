@@ -795,64 +795,55 @@ def ensure_coconut_associated_card(
     max_copies_fn: Callable[[dict], int],
 ) -> list[tuple[dict, int]]:
     """Guarantee the Coconut's associated character lands in the final build
-    with as many copies as `max_copies_fn` allows (normally 4).
+    with as many copies as `max_copies_fn` allows (normally 4), whether the
+    build already holds none or only some of them.
 
     A scoring bonus alone (see `compute_coconut_synergy`'s
     `_COCONUT_ASSOCIATED_BONUS`) isn't reliably enough: an expensive
     associated character competes in `allocate_deck`'s backfill pass on raw
     global score, which structurally favors cheap, efficient cards — the
     same gap `_enforce_all_relation_synergies` closes for Duo Shift above.
-    This mirrors that approach: if the associated card is missing, trim
-    copies from the current globally-weakest pick(s) to make room rather
-    than pushing the deck past its target size. No-ops if the card is
-    already present, isn't in the legal pool at all (e.g. its ink isn't
-    part of this build), or `max_copies_fn` caps it at 0 (e.g.
+    This mirrors that approach: trim copies from the current globally-weakest
+    other pick(s) to make room rather than pushing the deck past its size.
+    No-ops if the card is already at its cap, isn't in the legal pool at all
+    (e.g. its ink isn't part of this build), or is capped at 0 (e.g.
     mode="collection" and zero copies owned).
     """
     if not associated_full_name:
         return picks
-
-    picks_map: dict[str, list] = {}
-    order: list[str] = []
-    for card, qty in picks:
-        fn = card.get("fullName", "")
-        if fn not in picks_map:
-            order.append(fn)
-        picks_map[fn] = [card, qty]
-
-    if associated_full_name in picks_map:
-        return picks
-
-    candidate = next((c for c in pool if c.get("fullName") == associated_full_name), None)
+    key = name_key(associated_full_name)
+    candidate = next((c for c in pool if name_key(c.get("fullName", "")) == key), None)
     if candidate is None:
         return picks
 
-    want = max(0, max_copies_fn(candidate))
-    if want <= 0:
+    picks_map = {c.get("fullName", ""): [c, qty] for c, qty in picks}
+    full_name = candidate.get("fullName", "")
+    have = picks_map[full_name][1] if full_name in picks_map else 0
+    added = _trim_weakest(picks_map, max_copies_fn(candidate) - have, keep=full_name)
+    if added <= 0:
         return picks
+    picks_map[full_name] = [candidate, have + added]
+    return [(card, qty) for card, qty in picks_map.values()]
 
-    remaining = want
-    while remaining > 0:
-        weakest_fn = min(
-            (fn for fn in order if picks_map[fn][1] > 0),
+
+def _trim_weakest(picks_map: dict[str, list], copies: int, keep: str) -> int:
+    """Remove up to `copies` copies from the lowest-scoring picks, never from
+    `keep`. Edits `picks_map` in place and returns how many were removed."""
+    removed = 0
+    while removed < copies:
+        weakest = min(
+            (fn for fn in picks_map if fn != keep),
             key=lambda fn: score_card(picks_map[fn][0]),
             default=None,
         )
-        if weakest_fn is None:
+        if weakest is None:
             break
-        trim = min(remaining, picks_map[weakest_fn][1])
-        picks_map[weakest_fn][1] -= trim
-        if picks_map[weakest_fn][1] <= 0:
-            order.remove(weakest_fn)
-            del picks_map[weakest_fn]
-        remaining -= trim
-
-    added_qty = want - remaining
-    if added_qty > 0:
-        picks_map[associated_full_name] = [candidate, added_qty]
-        order.append(associated_full_name)
-
-    return [(picks_map[fn][0], picks_map[fn][1]) for fn in order if picks_map[fn][1] > 0]
+        trim = min(copies - removed, picks_map[weakest][1])
+        picks_map[weakest][1] -= trim
+        if picks_map[weakest][1] <= 0:
+            del picks_map[weakest]
+        removed += trim
+    return removed
 
 
 def summarize_picks(picks: list[tuple[dict, int]]) -> dict:
