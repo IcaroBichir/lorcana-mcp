@@ -280,7 +280,7 @@ The enricher adds these 10 columns to the raw TCGPlayer export:
 | [duels.ink](https://duels.ink) | All sets | Format legality, card images |
 | [tcgcsv.com](https://tcgcsv.com) | All sets | TCGPlayer market prices (daily mirror) |
 
-Card data is fetched live and cached locally for 24 hours at `~/.cache/lorcana-mcp/`. If LorcanaJSON is unreachable, the server falls back to a **bundled card snapshot** (`lorcana_mcp/data/allcards_fallback.json.gz`, refreshed each release) and warns once that data may be stale. Manage the cache with the CLI:
+Card data is fetched live and cached locally for 24 hours at `~/.cache/lorcana-mcp/`. If LorcanaJSON is unreachable, the server falls back to a **bundled card snapshot** (`lorcana_mcp/data/allcards_fallback.json.gz`, refreshed each release). An earlier download, even an expired one, is used before that snapshot, and the live data is tried again every few minutes. Manage the cache with the CLI:
 
 ```bash
 lorcana-mcp cache stats   # show entry count, expiry status, and file size

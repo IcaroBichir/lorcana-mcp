@@ -1028,3 +1028,64 @@ class TestFallbackSnapshot:
              patch.object(api._cache, "get", return_value=None):
             with pytest.raises(OSError):
                 api._fetch_lorcana_json_full()
+
+
+# ── outages: expired data, snapshot, optional lorcana-api.com ──────────────────
+
+_LJ_KEYS = ("lorcana_json", "lorcana_json_sets")
+
+
+@pytest.fixture
+def temp_cache(tmp_path, monkeypatch):
+    from lorcana_mcp import cache
+    monkeypatch.setattr(cache, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(cache, "_CACHE_FILE", tmp_path / "card_data.json")
+    monkeypatch.setattr(cache, "_memory", {})
+    return cache
+
+
+def _down(url):
+    raise OSError("simulated outage")
+
+
+class TestOutages:
+    def _payload(self, name):
+        return json.dumps({"cards": [{"fullName": name, "setCode": "1", "number": 1}],
+                           "sets": {"1": {"name": "The First Chapter"}}}).encode()
+
+    def test_expired_download_beats_snapshot_and_live_is_retried_soon(self, temp_cache):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 1_000_000.0
+            with patch("lorcana_mcp.api._fetch", return_value=self._payload("Marker")):
+                fetch_lorcana_json()
+            t.time.return_value += 25 * 3600
+            with patch("lorcana_mcp.api._fetch", side_effect=_down) as fetch:
+                assert fetch_lorcana_json()[0]["fullName"] == "Marker"
+                fetch_lorcana_json()
+                assert fetch.call_count == 1  # held for a few minutes, not retried per call
+            t.time.return_value += temp_cache.SHORT_TTL + 1
+            with patch("lorcana_mcp.api._fetch", return_value=self._payload("Fresh")):
+                assert fetch_lorcana_json()[0]["fullName"] == "Fresh"
+
+    def test_snapshot_is_only_kept_briefly(self, temp_cache):
+        with patch("lorcana_mcp.cache.time") as t:
+            t.time.return_value = 1_000_000.0
+            with patch("lorcana_mcp.api._fetch", side_effect=_down):
+                assert len(fetch_lorcana_json()) > 2000
+            t.time.return_value += temp_cache.SHORT_TTL + 1
+            assert [temp_cache.get(k) for k in _LJ_KEYS] == [None, None]
+
+    def test_same_list_object_while_unchanged(self, temp_cache):
+        with patch("lorcana_mcp.api._fetch", return_value=self._payload("Marker")):
+            assert fetch_lorcana_json() is fetch_lorcana_json()
+
+    def test_lorcana_api_outage_leaves_lorcana_json_data(self, temp_cache):
+        from lorcana_mcp.api import load_all_data
+
+        def fetch(url):
+            return self._payload("Marker") if "lorcanajson" in url else _down(url)
+
+        with patch("lorcana_mcp.api._fetch", side_effect=fetch):
+            api_lookup, lj_lookup, lj_cards = load_all_data()
+        assert api_lookup == {}
+        assert lj_lookup[("1", 1)] == lj_cards

@@ -477,8 +477,8 @@ def fetch_lorcana_api() -> list[dict]:
 
 def _load_fallback_lorcana_json() -> dict | None:
     """The gzipped LorcanaJSON snapshot bundled in the package (data/), used
-    only when the live fetch fails. Warns once per process about staleness.
-    Returns None if the bundled file is missing or unreadable."""
+    only when the live fetch fails and there is no earlier download to use.
+    Warns once per process about staleness. Returns None if the bundled file is missing or unreadable."""
     global _fallback_lj_warned
     try:
         with gzip.open(_FALLBACK_LJ_PATH, "rt", encoding="utf-8") as f:
@@ -492,25 +492,41 @@ def _load_fallback_lorcana_json() -> dict | None:
         print(
             f"[lorcana-mcp] LorcanaJSON fetch failed — falling back to the bundled "
             f"card snapshot (generated {gen}). It may not include the newest set; "
-            f"run `lorcana-mcp cache clear` and retry once you're back online.",
+            f"the live data is tried again every few minutes.",
             file=sys.stderr, flush=True,
         )
         _fallback_lj_warned = True
     return data
 
 
+def _load_expired_lorcana_json() -> dict | None:
+    """The last LorcanaJSON download, however old, or None if there is none."""
+    cards = _cache.get("lorcana_json", allow_expired=True)
+    sets = _cache.get("lorcana_json_sets", allow_expired=True)
+    if cards is None or sets is None:
+        return None
+    print("[lorcana-mcp] LorcanaJSON fetch failed — using the last downloaded card data.",
+          file=sys.stderr, flush=True)
+    return {"cards": cards, "sets": sets}
+
+
 def _fetch_lorcana_json_full() -> dict:
     """Fetch the raw LorcanaJSON payload and populate both the cards and
-    sets-metadata cache entries from a single network call. Falls back to the
-    bundled snapshot (see _load_fallback_lorcana_json) if the fetch fails."""
+    sets-metadata cache entries from a single network call.
+
+    If the fetch fails, use the last download even if it has expired, or else
+    the bundled snapshot (see _load_fallback_lorcana_json). Either stand-in is
+    kept only for a few minutes, so the live data is tried again soon."""
+    lifetime = {}
     try:
         data = json.loads(_fetch("https://lorcanajson.org/files/current/en/allCards.json"))
     except Exception:
-        data = _load_fallback_lorcana_json()
+        data = _load_expired_lorcana_json() or _load_fallback_lorcana_json()
         if data is None:
             raise
-    _cache.set("lorcana_json", data["cards"])
-    _cache.set("lorcana_json_sets", data["sets"])
+        lifetime = {"ttl": _cache.SHORT_TTL}
+    _cache.set("lorcana_json", data["cards"], **lifetime)
+    _cache.set("lorcana_json_sets", data["sets"], **lifetime)
     return data
 
 
@@ -750,9 +766,14 @@ def filter_by_format(cards: list[dict], fmt: str, duels_lookup: dict | None = No
 
 
 def load_all_data() -> tuple[dict, dict, list[dict]]:
-    """Fetch both primary APIs and return (api_lookup, lj_lookup, lj_cards_list)."""
-    api_cards = fetch_lorcana_api()
+    """Return (api_lookup, lj_lookup, lj_cards_list). LorcanaJSON is the main
+    source; lorcana-api.com only fills gaps, so it may be down (empty lookup)."""
     lj_cards = fetch_lorcana_json()
+    try:
+        api_cards = fetch_lorcana_api()
+    except Exception:
+        api_cards = _cache.get("lorcana_api", allow_expired=True) or []
+        _cache.set("lorcana_api", api_cards, ttl=_cache.SHORT_TTL)  # don't retry on every call
     return build_api_lookup(api_cards), build_lj_lookup(lj_cards), lj_cards
 
 
