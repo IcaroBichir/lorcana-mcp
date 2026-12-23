@@ -19,6 +19,8 @@ from lorcana_mcp.gamelog import (
     split_card_list, split_log_lines,
 )
 
+from lorcana_mcp.names import name_key
+
 FIX = Path(__file__).parent / "fixtures"
 
 
@@ -213,6 +215,18 @@ class TestDeck:
         assert "Elinor - Renowned Diplomat" in notes  # in the log, not in the list
         assert any("Gaston - Superior Archer (only 1 in the deck)" in t for t in r["tips"])
         assert "No deck list given" not in format_game_review(r)
+
+    @pytest.mark.parametrize("respell", [
+        str.lower,
+        lambda d: d.replace(" - ", " – "),
+        lambda d: d.replace("e", "é"),
+    ])
+    def test_deck_spelling_does_not_matter(self, win_log, cards, respell):
+        exact = analyze_game_log(win_log, deck_text=self.DECK, card_index=cards)
+        other = analyze_game_log(win_log, deck_text=respell(self.DECK), card_index=cards)
+        assert other["deck_notes"][0] == exact["deck_notes"][0]
+        assert name_key(other["deck_notes"][1]) == name_key(exact["deck_notes"][1])
+        assert other["tips"] == exact["tips"]
 
     def test_read_deck_file_skips_retired_blocks(self, tmp_path):
         f = tmp_path / "deck.md"

@@ -19,7 +19,9 @@ import copy
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Iterable
+
+from .names import name_key
 
 YOU, OPP = "you", "opp"
 _SIDE = {"You": YOU, "Your": YOU, "Opponent": OPP, "Opponent's": OPP}
@@ -65,17 +67,28 @@ def split_log_lines(text: str) -> list[str]:
 
 # ── Card data ──────────────────────────────────────────────────────────────────
 
-CardIndex = dict  # fullName -> LorcanaJSON card dict
+class CardIndex(dict):
+    """fullName -> LorcanaJSON card dict, found by any spelling of the name."""
+
+    def __init__(self, cards: dict | None = None):
+        super().__init__(cards or {})
+        self._by_key = {name_key(n): c for n, c in self.items()}
+
+    def get(self, name, default=None):
+        return self._by_key.get(name_key(name), default)
+
+    def __contains__(self, name) -> bool:
+        return name_key(name) in self._by_key
 
 
 def default_card_index() -> CardIndex:
     from .api import fetch_lorcana_json
-    idx: CardIndex = {}
+    idx: dict = {}
     for c in fetch_lorcana_json():
         name = c.get("fullName")
         if name and name not in idx:
             idx[name] = c
-    return idx
+    return CardIndex(idx)
 
 
 def split_card_list(s: str, known: CardIndex) -> list[str]:
@@ -501,12 +514,16 @@ class GameLog:
 
 # ── Analysis ───────────────────────────────────────────────────────────────────
 
-def _deck_counts(deck_text: str) -> Counter:
+def _deck_counts(deck_text: str) -> tuple[Counter, dict[str, str]]:
+    """Copies per card in a deck list, by name_key, and each key's name as written."""
     from .deck import parse_deck_list
-    c: Counter = Counter()
+    counts: Counter = Counter()
+    names: dict[str, str] = {}
     for qty, name in parse_deck_list(deck_text):
-        c[name.strip()] += qty
-    return c
+        key = name_key(name)
+        counts[key] += qty
+        names.setdefault(key, name.strip())
+    return counts, names
 
 
 _STALE_HEADING = re.compile(r"\b(retired|archived|old|previous|superseded|budget|alt)\b", re.I)
@@ -544,7 +561,7 @@ def _guess_opponent_deck(revealed: Counter, inks: list[str]) -> tuple[str, str, 
     """Best-overlap known tournament list, restricted to the opponent's two
     most-revealed inks when those are known."""
     from .tournaments import TOURNAMENTS
-    names = set(revealed)
+    names = {name_key(n) for n in revealed}
     if not names:
         return None
     want = {i.lower() for i in inks[:2]}
@@ -554,7 +571,7 @@ def _guess_opponent_deck(revealed: Counter, inks: list[str]) -> tuple[str, str, 
             pair = {p.strip().lower() for p in d["inks"].split("/")}
             if len(want) == 2 and pair != want:
                 continue
-            listed = {l.split("x ", 1)[1].strip() for l in d["cards"] if "x " in l}
+            listed = {name_key(l.split("x ", 1)[1]) for l in d["cards"] if "x " in l}
             hit = len(names & listed)
             if best is None or hit > best[2]:
                 best = (f"{d['inks']} {d['archetype']}", f"{ev['name']} — {d['label']}", hit, len(names))
@@ -569,10 +586,12 @@ def _colors(card: dict | None) -> list[str]:
 
 
 def analyze_game_log(log_text: str, deck_text: str = "",
-                     card_index: CardIndex | None = None) -> dict:
+                     card_index: dict | None = None) -> dict:
     """Parse a duels.ink log and compute stats + tips. Returns a dict that
     format_game_review renders."""
     cards = card_index if card_index is not None else default_card_index()
+    if not isinstance(cards, CardIndex):
+        cards = CardIndex(cards)
     lines = split_log_lines(log_text)
     if not any(l.startswith("--- Turn") for l in lines):
         return {"error": "This doesn't look like a duels.ink game log (no '--- Turn N ---' lines)."}
@@ -743,20 +762,21 @@ def analyze_game_log(log_text: str, deck_text: str = "",
     # 10. Deck comparison.
     deck_notes: list[str] = []
     if deck_text.strip():
-        deck = _deck_counts(deck_text)
-        not_in = sorted(n for n in s.seen_you if n not in deck and n in cards)
+        deck, deck_names = _deck_counts(deck_text)
+        seen = {name_key(n) for n, k in s.seen_you.items() if k > 0}
+        not_in = sorted(n for n in s.seen_you if name_key(n) not in deck and n in cards)
         if not_in:
             deck_notes.append("Cards from the log that aren't in the given deck list (is it the right list?): "
                               + ", ".join(not_in[:8]))
-        never = sorted(n for n, k in deck.items() if k >= 3 and s.seen_you[n] == 0)
+        never = sorted(deck_names[key] for key, k in deck.items() if k >= 3 and key not in seen)
         if never:
             deck_notes.append("3–4-ofs you never saw this game: " + ", ".join(never[:8]) + ".")
         inked_key = [(t.number, c) for t in you_turns for c in t.inked
-                     if deck.get(c, 0) <= 2 and deck.get(c, 0) > 0 and ctype(c) == "Character"
+                     if 0 < deck[name_key(c)] <= 2 and ctype(c) == "Character"
                      and (cost(c) or 0) >= 4]
         if inked_key:
             tips.append("**Inked low-count payoffs:** " + "; ".join(
-                f"T{n} {c} (only {deck[c]} in the deck)" for n, c in inked_key[:3]) +
+                f"T{n} {c} (only {deck[name_key(c)]} in the deck)" for n, c in inked_key[:3]) +
                 ". With 1–2 copies, every inked copy is a big share of that plan.")
 
     opp_colors = Counter()
