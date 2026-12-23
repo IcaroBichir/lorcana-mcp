@@ -1038,3 +1038,15 @@ class TestCoconutPoolData:
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
             result = build_deck("Amber", format="coconut", coconut_card="Brand New", mode="ideal")
         assert "Coconut: Brand New - Card" in result
+
+
+class TestServerVersion:
+    def test_reports_the_package_version(self):
+        from importlib.metadata import version
+        from lorcana_mcp.server import mcp
+        options = mcp._mcp_server.create_initialization_options()
+        assert options.server_version == version("lorcana-mcp")
+
+    def test_missing_private_attribute_is_ignored(self):
+        from lorcana_mcp.server import _set_server_version
+        _set_server_version(object())

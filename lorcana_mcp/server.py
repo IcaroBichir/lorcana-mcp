@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import re
 from collections import Counter
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
@@ -53,6 +54,19 @@ mcp = FastMCP(
         "tips; ask which deck the player was on if you don't know, and pass it along."
     ),
 )
+
+
+def _set_server_version(server: FastMCP) -> None:
+    """Report this package's version instead of the MCP SDK's. FastMCP has no
+    public setting for it, so a change to the private attribute or a checkout
+    that isn't installed just leaves the default."""
+    try:
+        server._mcp_server.version = _pkg_version("lorcana-mcp")
+    except (AttributeError, PackageNotFoundError):
+        pass
+
+
+_set_server_version(mcp)
 
 _PROMO_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
 
