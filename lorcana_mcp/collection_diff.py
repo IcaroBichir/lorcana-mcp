@@ -395,18 +395,24 @@ _SECTIONS = (("added", "New cards"), ("more", "More copies"), ("fewer", "Fewer c
 
 
 def _warnings(result: dict) -> list[str]:
-    notes = [f"⚠️ {Path(p).name} isn't enriched (run enrich_csv): counts and prices still "
-             "work, but quest-only cards can't be told apart."
-             for p in result["not_enriched"]]
+    notes = []
+    lost = result["old_copies"] - result["new_copies_total"]
+    if result["kept_share"] < _SAME_COLLECTION:
+        notes.append(f"⚠️ Only {result['kept_share']:.0%} of the older file's copies are in the "
+                     "newer one. Are these two exports of the same collection, in the right "
+                     "order (old, new)?")
+    elif lost > 0 and not result["gains"]:
+        notes.append(f"⚠️ Nothing is new and {lost} {'copy is' if lost == 1 else 'copies are'} "
+                     "gone. If you didn't sell or trade them, check the order: the older file "
+                     "goes first.")
+    notes += [f"⚠️ {Path(p).name} isn't enriched (run enrich_csv): counts and prices still "
+              "work, but quest-only cards can't be told apart."
+              for p in result["not_enriched"]]
     bad = result["bad_quantities"]
     if bad:
         notes.append(f"⚠️ {len(bad)} quantities couldn't be read and were counted as 0, so "
                      "cards may wrongly show as gone or missing: " + "; ".join(bad[:5])
                      + (f"; and {len(bad) - 5} more" if len(bad) > 5 else "") + ".")
-    if result["kept_share"] < _SAME_COLLECTION:
-        notes.append(f"⚠️ Only {result['kept_share']:.0%} of the older file's copies are in the "
-                     "newer one. Are these two exports of the same collection, in the right "
-                     "order (old, new)?")
     return notes
 
 
@@ -524,8 +530,10 @@ def _swap_lines(changes: list[Change]) -> list[str]:
 
 def format_comparison(result: dict) -> str:
     old, new = result["old_copies"], result["new_copies_total"]
-    lines = [f"# Collection changes: {Path(result['old_csv']).name} → "
-             f"{Path(result['new_csv']).name}", "", *_warnings(result),
+    warnings = _warnings(result)
+    lines = [*warnings, *([""] if warnings else []),
+             f"# Collection changes: {Path(result['old_csv']).name} → "
+             f"{Path(result['new_csv']).name}", "",
              f"**Copies:** {old} → {new} ({new - old:+d}). "
              f"**Different cards:** {result['old_cards']} → {result['new_cards']}."]
     if not result["changes"]:

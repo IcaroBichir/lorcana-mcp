@@ -323,3 +323,16 @@ def test_only_the_extra_copies_of_a_swap_count_as_new(tmp_path):
                        _row("Elsa - Snow Queen", 1, "2", finish="Holofoil", price="50.00")])
     assert [(g.holding.finish, g.qty) for g in result["gains"]] == [("Holofoil", 1)]
     assert "## Printings swapped — 1 card" in cd.format_comparison(result)
+
+
+def test_files_in_the_wrong_order_are_warned_about_first(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 10)], [_row("Elsa - Snow Queen", 9)])
+    text = cd.format_comparison(result)
+    assert text.startswith("⚠️ Nothing is new and 1 copy is gone.")
+    assert "check the order" in text
+
+
+def test_the_different_collections_warning_comes_first(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 4)],
+                      [_row("Olaf - Friendly Snowman", 4, "3")])
+    assert cd.format_comparison(result).startswith("⚠️ Only 0% of the older file's copies")
