@@ -23,6 +23,7 @@ from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
     resolve_theme, compute_theme_synergy, best_theme_ink_pair, is_theme_member, is_theme_payoff,
     compute_shift_synergy, compute_coconut_synergy, ensure_coconut_associated_card,
+    coconut_copy_caps, strip_associated_copy_rule,
 )
 from .sealed import (
     INK_COLORS as SEALED_INKS, SEALED_DECK_SIZE, resolve_pool as resolve_sealed_pool,
@@ -463,16 +464,15 @@ def _format_coconut_detail(c: dict) -> str:
     lines.append("")
     lines.append("**Abilities:**")
     for ab in c.get("abilities", []):
-        eff = (ab.get("effect") or ab.get("fullText") or "").strip()
-        if eff.lower().startswith("you can have up to 4 copies"):
-            continue
+        eff = strip_associated_copy_rule(ab.get("effect") or ab.get("fullText") or "", c)
         if eff:
             lines.append(f"- {eff}")
     lines.append("")
     lines.append(
         "Coconut cards are never played: the card sits outside your deck as a passive "
         "ability for the whole game. Deck rules: up to 3 inks (including the card's "
-        "own), 60+ cards, singleton except the associated character, first to 25 lore. "
+        "own), 60+ cards, singleton except the associated character and any card an ability "
+        "names, first to 25 lore. "
         "Format Coconut is in open beta, so abilities can change."
     )
     img = (c.get("images") or {}).get("full")
@@ -1454,10 +1454,8 @@ def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None
     for color in sorted(by_color):
         lines.append(f"**{color}**")
         for c in sorted(by_color[color], key=lambda c: c.get("name", "")):
-            effect = " ".join(
-                ab.get("effect", "") for ab in c.get("abilities", [])
-                if ab.get("effect") and "up to 4 copies" not in ab["effect"]
-            )
+            effects = (strip_associated_copy_rule(ab.get("effect", ""), c) for ab in c.get("abilities", []))
+            effect = " ".join(e for e in effects if e)
             focus = _FOCUS_BY_KEY.get(name_key(c.get("name") or ""), "")
             focus_suffix = f" _(Focus: {focus})_" if focus else ""
             lines.append(f"- **{_coconut_display_name(c)}** — {effect}{focus_suffix}")
@@ -1502,7 +1500,7 @@ def build_deck(
     own ink, or both inks for a dual-ink Coconut), has no rotation, and every released card is legal except the
     Coconut beta ban list (currently Bend to My Will, banned 2026-11-03), and every card in the build is capped at 1
     copy except the Coconut's associated real character, which may run up
-    to 4 — this replaces the usual max-4-of-anything rule entirely. Call
+    to 4, as may any other card its text names (Pawpsicle for Nick Wilde) — this replaces the usual max-4-of-anything rule entirely. Call
     with format="coconut" and no coconut_card to get the full list of the
     beta Coconuts to choose from.
 
@@ -1591,7 +1589,7 @@ def build_deck(
     fmt_label = DUELS_FORMAT_LABELS.get(fmt, fmt.capitalize() if fmt in ("poorcana", "coconut") else fmt)
 
     coconut: dict | None = None
-    coconut_associated_name = ""
+    coconut_caps: dict[str, int] = {}
     if fmt == "coconut":
         # coconut_card is guaranteed non-empty here — the no-coconut_card
         # case already returned the card menu above.
@@ -1612,7 +1610,7 @@ def build_deck(
                 f'"{_coconut_display_name(coconut)}" is {"/".join(coconut_inks)} — ink_colors '
                 f'must include {needed} (your chosen colors have to cover the Coconut\'s ink).'
             )
-        coconut_associated_name = coconut.get("associatedCardName", "")
+        coconut_caps = coconut_copy_caps(coconut)
 
     if mode == "collection" and not collection_csv:
         return 'mode="collection" requires collection_csv (absolute path to your enriched collection CSV).'
@@ -1715,12 +1713,12 @@ def build_deck(
         owned_note = " from your collection" if mode == "collection" else ""
         return f"No {colors_display} cards are legal in {fmt_label}{owned_note}."
 
+    caps_by_key = {name_key(n): cap for n, cap in coconut_caps.items()}
+
     def _max_copies(card: dict) -> int:
-        # Coconut is singleton except the Coconut's own associated character,
-        # which may run up to 4 — this replaces the normal "always up to 4"
-        # rule entirely rather than adding to it.
-        is_associated = name_key(card.get("fullName") or "") == name_key(coconut_associated_name)
-        cap = 1 if (fmt == "coconut" and not is_associated) else 4
+        # Coconut is singleton except the cards its Coconut names — this
+        # replaces the normal "always up to 4" rule rather than adding to it.
+        cap = caps_by_key.get(name_key(card.get("fullName") or ""), 1) if fmt == "coconut" else 4
         if mode == "collection":
             cap = min(cap, owned_counts.get((card.get("fullName") or "").lower(), 0))
         return cap
@@ -1738,7 +1736,10 @@ def build_deck(
         synergy_bonus=synergy_bonus, synergy_info=synergy_info,
     )
     if coconut is not None:
-        picks = ensure_coconut_associated_card(picks, pool, coconut_associated_name, max_copies_fn)
+        for name in coconut_caps:
+            picks = ensure_coconut_associated_card(
+                picks, pool, name, max_copies_fn, protected=coconut_caps,
+            )
     total_cards = sum(qty for _, qty in picks)
 
     if not picks:
@@ -1751,12 +1752,12 @@ def build_deck(
     if coconut is not None:
         lines.append(f"### Coconut: {_coconut_display_name(coconut)} ({coconut.get('color')})")
         for ability in coconut.get("abilities", []):
-            effect = ability.get("effect", "")
-            if effect and "up to 4 copies" not in effect:
+            effect = strip_associated_copy_rule(ability.get("effect", ""), coconut)
+            if effect:
                 lines.append(f"- {effect}")
         lines.append(
-            f"- Up to 4 copies of **{coconut_associated_name}** allowed; "
-            "every other card in this deck is singleton (1 copy max)."
+            "- " + "; ".join(f"Up to {cap} copies of **{n}** allowed" for n, cap in coconut_caps.items())
+            + "; every other card in this deck is singleton (1 copy max)."
         )
         lines.append(
             "- Format Coconut plays to 25 lore (not 20) and is designed for 3-4 players. "
@@ -1841,11 +1842,11 @@ def build_deck(
     if fmt == "coconut":
         over_singleton = [
             card.get("fullName", "") for card, qty in sorted_picks
-            if name_key(card.get("fullName") or "") != name_key(coconut_associated_name) and qty > 1
+            if qty > caps_by_key.get(name_key(card.get("fullName") or ""), 1)
         ]
         lines.append(
             f"- {'OK' if not over_singleton else 'OVER'}: singleton respected "
-            f"(only {coconut_associated_name} may exceed 1 copy)"
+            f"(only {' and '.join(coconut_caps)} may exceed 1 copy)"
         )
     lines.append("")
 

@@ -25,7 +25,7 @@ these caveats to the user.
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import Callable, Iterable
 
 from .api import _card_colors, card_full_name, filter_by_format, is_banned, is_song, singer_value
 from .names import name_key
@@ -803,11 +803,44 @@ def _enforce_all_relation_synergies(
     return [(picks_map[fn][0], picks_map[fn][1]) for fn in order if picks_map[fn][1] > 0]
 
 
+# "You can have up to 4 copies of [an item card named ]X in your deck."
+_COPY_RULE_RE = re.compile(
+    r"[^.]*?up to (\d+) copies of (?:an? \w+ card named )?(.+?) in your deck\.?\s*", re.IGNORECASE,
+)
+
+
+def coconut_copy_caps(coconut: dict) -> dict[str, int]:
+    """{card full name: copy cap} for the cards a Coconut deck may run more
+    than one of: the associated card first, then any other card an ability
+    names (Nick Wilde also allows 4 Pawpsicle)."""
+    caps: dict[str, int] = {}
+    associated = coconut.get("associatedCardName") or ""
+    if associated:
+        caps[associated] = 4
+    keys = {name_key(n) for n in caps}
+    for ability in coconut.get("abilities", []):
+        for cap, name in _COPY_RULE_RE.findall(ability.get("effect") or ""):
+            if name_key(name) not in keys:
+                caps[name] = int(cap)
+                keys.add(name_key(name))
+    return caps
+
+
+def strip_associated_copy_rule(effect: str, coconut: dict) -> str:
+    """`effect` without the sentence allowing copies of the associated card,
+    which callers state themselves. Rules naming other cards are kept."""
+    key = name_key(coconut.get("associatedCardName") or "")
+    return _COPY_RULE_RE.sub(
+        lambda m: "" if name_key(m.group(2)) == key else m.group(0), effect or "",
+    ).strip()
+
+
 def ensure_coconut_associated_card(
     picks: list[tuple[dict, int]],
     pool: list[dict],
     associated_full_name: str,
     max_copies_fn: Callable[[dict], int],
+    protected: Iterable[str] = (),
 ) -> list[tuple[dict, int]]:
     """Guarantee the Coconut's associated character lands in the final build
     with as many copies as `max_copies_fn` allows (normally 4), whether the
@@ -823,6 +856,9 @@ def ensure_coconut_associated_card(
     No-ops if the card is already at its cap, isn't in the legal pool at all
     (e.g. its ink isn't part of this build), or is capped at 0 (e.g.
     mode="collection" and zero copies owned).
+
+    Also used for any other card the Coconut allows copies of. `protected`
+    names (the other such cards) are never trimmed to make room.
     """
     if not associated_full_name:
         return picks
@@ -834,20 +870,21 @@ def ensure_coconut_associated_card(
     picks_map = {c.get("fullName", ""): [c, qty] for c, qty in picks}
     full_name = candidate.get("fullName", "")
     have = picks_map[full_name][1] if full_name in picks_map else 0
-    added = _trim_weakest(picks_map, max_copies_fn(candidate) - have, keep=full_name)
+    keep = {key, *(name_key(n) for n in protected)}
+    added = _trim_weakest(picks_map, max_copies_fn(candidate) - have, keep)
     if added <= 0:
         return picks
     picks_map[full_name] = [candidate, have + added]
     return [(card, qty) for card, qty in picks_map.values()]
 
 
-def _trim_weakest(picks_map: dict[str, list], copies: int, keep: str) -> int:
+def _trim_weakest(picks_map: dict[str, list], copies: int, keep: set[str]) -> int:
     """Remove up to `copies` copies from the lowest-scoring picks, never from
-    `keep`. Edits `picks_map` in place and returns how many were removed."""
+    a name key in `keep`. Edits `picks_map` in place and returns how many were removed."""
     removed = 0
     while removed < copies:
         weakest = min(
-            (fn for fn in picks_map if fn != keep),
+            (fn for fn in picks_map if name_key(fn) not in keep),
             key=lambda fn: score_card(picks_map[fn][0]),
             default=None,
         )

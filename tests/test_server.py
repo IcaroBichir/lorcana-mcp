@@ -1059,3 +1059,42 @@ def test_user_visible_text_is_self_contained():
     texts += [t.description for t in asyncio.run(mcp.list_tools())]
     assert not any("CLAUDE.md" in t for t in texts)
     assert "list_printings" in mcp.instructions
+
+
+class TestCoconutNamedCopies:
+    _RULES = [
+        {"effect": "You can have up to 4 copies of Fox - Wily in your deck."},
+        {"effect": "You can have up to 4 copies of an item card named Pawpsicle in your deck."},
+        {"effect": "Once during your turn, you may banish 4 of your items."},
+    ]
+
+    def _coconut(self):
+        card = _coconut_card("Fox", "Wily", "Amber", "Fox - Wily")
+        card["abilities"] = self._RULES
+        return card
+
+    def test_named_card_fills_to_4_beside_the_associated_card(self):
+        from lorcana_mcp.server import build_deck
+        cards = _bd_abundant_pool()[0]
+        # Both deliberately too weak and expensive to be picked on score.
+        for n, (name, ctype) in enumerate([("Fox - Wily", "Character"), ("Pawpsicle", "Item")]):
+            card = _bd_card(name, 7, ctype, "Amber", number=900 + n)
+            card.update(strength=0, willpower=0, lore=0)
+            cards.append(card)
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards):
+            result = build_deck("Amber", format="coconut", coconut_card="Fox", mode="ideal")
+        assert "4x Fox - Wily" in result and "4x Pawpsicle" in result
+        assert "Decklist (60 cards)" in result
+        assert "Up to 4 copies of **Pawpsicle** allowed" in result
+        assert "OK: singleton respected (only Fox - Wily and Pawpsicle" in result
+        assert "item card named Pawpsicle" in result  # its own sentence stays
+        assert "up to 4 copies of Fox - Wily in your deck" not in result
+
+    def test_menu_and_lookup_hide_only_the_associated_sentence(self):
+        from lorcana_mcp.server import build_deck, lookup_card
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]):
+            outputs = [build_deck(format="coconut"), lookup_card("Fox", format="coconut")]
+        for out in outputs:
+            assert "item card named Pawpsicle" in out
+            assert "copies of Fox - Wily in your deck" not in out
