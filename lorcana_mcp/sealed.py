@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from itertools import combinations
 
-from .api import _card_colors, _card_score, _tokenize, dedupe_by_full_name
+from .api import _card_colors, _card_score, _query_tokens, _tokenize, dedupe_by_full_name
 from .deck import parse_deck_list
 from .deckbuilder import (
     _color_subset_ok as _lower_subset_ok, allocate_deck, compute_shift_synergy, curve_targets, score_card,
@@ -74,7 +74,7 @@ def _resolve_line(
                 return c, []
         return None, []
 
-    tokens = _tokenize(query)
+    tokens = _query_tokens(query)
     if not tokens:
         return None, []
     token_set = set(tokens)

@@ -836,7 +836,7 @@ def _printing_rank(card: dict) -> tuple[bool, int]:
 
 def _in_set(card: dict, set_name: str) -> bool:
     """True if set_name is empty or part of the card's set name."""
-    return set_name.lower() in LJCODE_TO_SETNAME.get(str(card.get("setCode")), "").lower()
+    return set_name.strip().lower() in LJCODE_TO_SETNAME.get(str(card.get("setCode")), "").lower()
 
 
 class CardIndex:
@@ -936,8 +936,23 @@ def search_card(name: str, set_name: str = "") -> dict | None:
 
 # ── Fuzzy card resolution ────────────────────────────────────────────────────────
 
+# Longer than any card name; keeps pasted text from making fuzzy scoring crawl.
+_MAX_QUERY_TOKENS = 20
+
+
 def _tokenize(text: str) -> list[str]:
     return name_key(text).split()
+
+
+def _query_tokens(query: str) -> list[str]:
+    """A query's distinct words, in order, capped at _MAX_QUERY_TOKENS."""
+    return list(dict.fromkeys(_tokenize(query)))[:_MAX_QUERY_TOKENS]
+
+
+def _character_part(query: str) -> str | None:
+    """The character in "Character - Subtitle", or None without a dash."""
+    parts = re.split(r"\s[-–—]\s", query, maxsplit=1)
+    return parts[0] if len(parts) == 2 else None
 
 
 def _token_match(query_token: str, card_token: str) -> bool:
@@ -1018,7 +1033,7 @@ def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]
     empty if nothing scores above zero.
     """
     lj_cards = fetch_lorcana_json()
-    query_tokens = _tokenize(query)
+    query_tokens = _query_tokens(query)
     if not query_tokens:
         return []
 
@@ -1179,7 +1194,6 @@ def filter_cards(
     ignores case, line breaks and extra spaces.
     """
     colors_lower = {c.lower() for c in colors} if colors else None
-    set_name_lower = set_name.lower() if set_name else ""
     ability_text_flat = _flat_text(ability_text)
     subtype_lower = subtype.lower() if subtype else ""
 
@@ -1196,10 +1210,8 @@ def filter_cards(
         if rarity and c.get("rarity", "").lower() != rarity.lower():
             continue
 
-        if set_name_lower:
-            set_display = LJCODE_TO_SETNAME.get(str(c.get("setCode")), "")
-            if set_name_lower not in set_display.lower():
-                continue
+        if set_name and not _in_set(c, set_name):
+            continue
 
         cost = c.get("cost")
         if cost_min is not None and (not isinstance(cost, int) or cost < cost_min):

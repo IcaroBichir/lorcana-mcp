@@ -17,6 +17,7 @@ from lorcana_mcp.api import (
     enrich_from_api,
     filter_cards,
     _tokenize,
+    _query_tokens,
     _token_match,
     _card_score,
     score_candidates,
@@ -537,6 +538,10 @@ class TestScoreCandidates:
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_FUZZY_CARDS):
             assert score_candidates("") == []
 
+    def test_query_words_are_deduplicated_and_capped(self):
+        assert _query_tokens("elsa Elsa snow") == ["elsa", "snow"]
+        assert len(_query_tokens(" ".join(f"w{i}" for i in range(3000)))) == 20
+
     def test_nonsense_query_scores_low_or_nothing(self):
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_FUZZY_CARDS):
             result = score_candidates("xyzabc123")
@@ -627,7 +632,7 @@ class TestMatchCard:
         assert self._match("Dragon Fire").card["number"] == 133
 
     def test_set_name_picks_the_printing(self):
-        assert self._match("Dragon Fire", "The First Chapter").card["number"] == 130
+        assert self._match("Dragon Fire", "  First Chapter ").card["number"] == 130
 
     def test_bare_character_returns_newest_with_all_versions(self):
         match = self._match("elsa")
