@@ -70,7 +70,7 @@ Lists with the same inks and at least 40 cards in common are shown as one deck: 
 
 ## Limits
 
-- The lists are a snapshot bundled at release time, not a live feed. Lists with fewer than 60 cards are skipped, and the reply says how many.
+- The lists are a snapshot bundled at release time, not a live feed. Lists with fewer than 60 cards are skipped, and the reply names them.
 - A name that fits several cards, or none, is never guessed. It counts as missing, has no price, and is named in the reply.
 - Each price is the cheapest exact printing on TCGplayer that day, not a quote. Shipping isn't included.
 - Core legality is checked as of today, so an older list can contain cards that have rotated out. "Not confirmed" means it couldn't be fully checked.

@@ -187,12 +187,12 @@ class TestMetaLists:
     def test_incomplete_lists_are_counted_not_ranked(self, world):
         lists, skipped = mr.load_meta_lists(["new-cup"])
         assert [m.player for m in lists] == ["Ann", "Bob"]
-        assert skipped == 1
+        assert [(m.player, m.total) for m in skipped] == [("Cut", 40)]
 
     def test_ink_filter(self, world):
         lists, skipped = mr.load_meta_lists(["new-cup"], mr.parse_inks("ruby/Amber"))
         assert [m.player for m in lists] == ["Bob"]
-        assert skipped == 0
+        assert skipped == []
 
     def test_bare_name_is_used_only_when_one_card_has_it(self, world):
         world.events["new-cup"]["decklists"] = [
@@ -201,6 +201,11 @@ class TestMetaLists:
         assert meta.unidentified == ((2, "Dumbo"),)
         assert meta.cards["Olaf - Only Version"] == 2
         assert meta.total == 60
+
+    def test_titles_repeat_neither_inks_nor_the_card_count_note(self, world):
+        world.events["new-cup"]["decklists"] = [
+            _entry("Top 8 — Ann (⚠ transcribes to 62)", _lines(_STEEL), archetype="Amber/Steel")]
+        assert mr.load_meta_lists(["new-cup"])[0][0].title == "Amber/Steel — Ann"
 
     def test_every_bundled_list_has_a_place_and_player(self):
         for event in TOURNAMENTS.values():
@@ -218,7 +223,7 @@ class TestTool:
         row = next(l for l in result.splitlines() if l.startswith("| 1 |"))
         assert "Ann" in row and "**50/60** | 50 | 0 | 0 | 10 | $10.00 | yes | 0 |" in row
         assert "not how good it is" in result
-        assert "since Newest Set came out" in result and "Skipped 1 incomplete" in result
+        assert "since Newest Set came out" in result and "Skipped 1 incomplete list(s): Cut (Top 16, New Cup, 40 cards)." in result
         assert f"- 2x {_STEEL[25]} ($2.00: 2 × $1.00, Winterspell #26, Normal)" in result
         assert result.index("Ann") < result.index("Bob")
 
@@ -316,6 +321,7 @@ class TestTool:
         empty = world.folder / "notes.md"
         empty.write_text("no deck here", encoding="utf-8")
         cases = [
+            (dict(collection_csv=" "), "collection_csv is empty"),
             (dict(collection_csv="/nope.csv"), "Can't read the collection file"),
             (dict(collection_csv=world.collection({}, "empty.csv")), "No owned cards found"),
             (dict(collection_csv=mine, event="atlantis"), 'No tournament matches "atlantis"'),

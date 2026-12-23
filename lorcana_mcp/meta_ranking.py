@@ -27,11 +27,13 @@ from .tournaments import TOURNAMENTS, _match_event
 DECK_SIZE = 60
 # Lists sharing this many cards are shown as one deck. Archetype names differ
 # between events ("Madrigal Midrange", "Madrigal / Gargoyles Midrange"), so
-# they can't be compared. Lists of one archetype almost always share 40 or
-# more cards; lists of different ones share fewer.
+# they can't be compared. Lists of one archetype nearly always share 40 or more
+# cards; the few pairs just under that show as two rows.
 SIMILAR_CARDS = 40
 _INKS = ("Amber", "Amethyst", "Emerald", "Ruby", "Sapphire", "Steel")
 _UNPLACED = 1000
+# "(⚠ only 55 cards captured)" after a player's name. The reply gives the count itself.
+_CAPTURE_NOTE_RE = re.compile(r"\s*\((?:⚠|partial)[^)]*\)$")
 
 
 class RankingError(Exception):
@@ -60,7 +62,8 @@ class MetaList:
 
     @property
     def title(self) -> str:
-        return f"{self.inks} {self.archetype} — {self.player}"
+        deck = self.inks if self.archetype == self.inks else f"{self.inks} {self.archetype}"
+        return f"{deck} — {self.player}"
 
 
 def current_set() -> tuple[str, str]:
@@ -93,27 +96,24 @@ def parse_inks(ink_colors: str) -> set[str]:
 
 
 def load_meta_lists(events: list[str], inks: set[str] = frozenset(),
-                    duels_lookup: dict | None = None) -> tuple[list[MetaList], int]:
-    """(complete lists, how many were skipped for having under 60 cards)."""
-    lists, skipped = [], 0
+                    duels_lookup: dict | None = None) -> tuple[list[MetaList], list[MetaList]]:
+    """(complete lists, incomplete ones with under 60 cards)."""
+    lists, incomplete = [], []
     for key in events:
         event = TOURNAMENTS[key]
         for entry in event["decklists"]:
             if not inks <= {ink.strip() for ink in entry["inks"].split("/")}:
                 continue
             meta_list = _meta_list(event, entry, duels_lookup)
-            if meta_list.total < DECK_SIZE:
-                skipped += 1
-            else:
-                lists.append(meta_list)
-    return lists, skipped
+            (incomplete if meta_list.total < DECK_SIZE else lists).append(meta_list)
+    return lists, incomplete
 
 
 def _meta_list(event: dict, entry: dict, duels_lookup: dict | None) -> MetaList:
     deck = analyze_deck("\n".join(entry["cards"]), duels_lookup)
     place, _, player = entry["label"].partition(" — ")
     return MetaList(
-        event=event["name"], date=event["date"], place=place, player=player or place,
+        event=event["name"], date=event["date"], place=place, player=_CAPTURE_NOTE_RE.sub("", player) or place,
         archetype=entry["archetype"], inks=entry["inks"].replace(" / ", "/"),
         cards={e["name"]: e["qty"] for e in deck["entries"]},
         unidentified=tuple((u["qty"], u["name"]) for u in deck["unresolved"]),
@@ -413,6 +413,8 @@ def format_ranking(groups: list[RankedList], scope: str, priced: dict, notes: li
 # ── Tool ───────────────────────────────────────────────────────────────────────
 
 def _load_csv(path: str) -> tuple[dict[str, int], dict[str, Printing]]:
+    if not path.strip():
+        raise RankingError("collection_csv is empty. Pass the path of the collection file.")
     try:
         counts, prices = load_collection_csv(str(Path(path).expanduser()))
     except (OSError, UnicodeDecodeError, csv.Error) as e:
@@ -458,12 +460,13 @@ def _shared_deck_warnings(decks: list[DeckFile]) -> list[str]:
             for a, b, shared in look_alikes(decks)]
 
 
-def _scope(event: str, events: list[str], lists: int, skipped: int, inks: set[str]) -> str:
+def _scope(event: str, events: list[str], lists: int, skipped: list[MetaList], inks: set[str]) -> str:
     names = ", ".join(TOURNAMENTS[k]["name"] for k in events)
     era = "" if event.strip() else f" since {current_set()[0]} came out"
     text = f"Compared {lists} complete {'/'.join(sorted(inks)) + ' ' if inks else ''}list(s){era}, from: {names}."
     if skipped:
-        text += f" Skipped {skipped} incomplete list(s)."
+        text += f" Skipped {len(skipped)} incomplete list(s): " + "; ".join(
+            f"{m.player} ({m.place}, {m.event}, {m.total} cards)" for m in skipped) + "."
     return text
 
 
