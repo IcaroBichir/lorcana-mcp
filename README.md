@@ -360,7 +360,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-355 tests, no network calls required. CI runs the full suite on Python 3.11, 3.12, and 3.13 on every pull request and on push to `main` (see [`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
+The tests need no network calls. CI runs the full suite on Python 3.11, 3.12, and 3.13 on every pull request and on push to `main` (see [`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
 
 ---
 
@@ -413,7 +413,7 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 
 ### If you're modifying this codebase
 
-- Run `pytest` before and after any change — 355 tests, all network-free (external calls are mocked; `tests/conftest.py` also disables the PyPI update check).
+- Run `pytest` before and after any change — the tests are all network-free (external calls are mocked; `tests/conftest.py` also disables the PyPI update check).
 - Code layout: pure/testable logic lives in `api.py` (card data + fuzzy matching + pricing), `deck.py` (deck list parsing/analysis), `deckbuilder.py` (Constructed deck synthesis), `sealed.py` (Sealed pool resolution + 40-card builds), `enricher.py` (CSV pipeline), `meta.py` + `tournaments.py` (bundled metagame/tournament snapshot), and `update_check.py` (PyPI version check). `server.py` only wraps those as MCP tools and formats output — keep it that way rather than putting logic directly in tool functions. `lorcana_mcp/data/allcards_fallback.json.gz` is the offline card-data fallback (refresh with `scripts/update_fallback_snapshot.py`).
 - A release bumps the version in **four files** (`pyproject.toml`, `server.json`, `packaging/mcpb/pyproject.toml` — both its `version` and the `lorcana-mcp==` pin — and `packaging/mcpb/manifest.json`), adds a `CHANGELOG.md` entry, and updates this README + `docs/INSTALL.md` if tool behavior changed. Check `git log` for the `chore: release X.Y.Z` pattern.
 - Publishing is a separate, explicit step (`python -m build`, `twine upload`, `mcp-publisher publish`) — never assume a version bump in `pyproject.toml` means it's live on PyPI or the registry. Check before telling a user a feature is "available."
