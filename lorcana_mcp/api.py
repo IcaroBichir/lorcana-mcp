@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import cache as _cache
@@ -813,23 +814,130 @@ def load_all_data() -> tuple[dict, dict, list[dict]]:
     return build_api_lookup(api_cards), build_lj_lookup(lj_cards), lj_cards
 
 
-def search_card(name: str, set_name: str = "") -> dict | None:
-    """Find the single best-matching card by name across LorcanaJSON.
+# ── Card matching ────────────────────────────────────────────────────────────────
 
-    Uses fuzzy token scoring (see score_candidates) and returns the top match,
-    or None if nothing scores above zero. For ambiguous queries where several
-    cards are close contenders, use score_candidates directly to see all of them.
+def _set_recency(card: dict) -> int:
+    """Higher = more recent. Non-numeric set codes (quest sets) sort last."""
+    try:
+        return int(card.get("setCode"))
+    except (TypeError, ValueError):
+        return -1
+
+
+def _is_promo(card: dict) -> bool:
+    return card.get("rarity") == "Special"
+
+
+def _printing_rank(card: dict) -> tuple[bool, int]:
+    """Sort key for the printing that best represents a card: regular prints
+    beat promos, then the newest set wins."""
+    return (not _is_promo(card), _set_recency(card))
+
+
+def _in_set(card: dict, set_name: str) -> bool:
+    """True if set_name is empty or part of the card's set name."""
+    return set_name.lower() in LJCODE_TO_SETNAME.get(str(card.get("setCode")), "").lower()
+
+
+class CardIndex:
+    """Exact-name lookups over one LorcanaJSON card list."""
+
+    def __init__(self, cards: list[dict]) -> None:
+        self.by_name: dict[str, list[dict]] = {}
+        self.by_character: dict[str, list[dict]] = {}
+        for c in cards:
+            full, character = card_key(card_full_name(c)), name_key(c.get("name") or "")
+            if full:
+                self.by_name.setdefault(full, []).append(c)
+            if character:
+                self.by_character.setdefault(character, []).append(c)
+
+    def find(self, name: str, set_name: str = "") -> dict | None:
+        """The newest regular printing of the card with exactly this full name."""
+        printings = [c for c in self.by_name.get(card_key(name), []) if _in_set(c, set_name)]
+        return max(printings, key=_printing_rank, default=None)
+
+    def versions(self, character: str, set_name: str = "") -> list[dict]:
+        """One printing of each card with exactly this character name, newest first."""
+        best: dict[str, dict] = {}
+        for c in self.by_character.get(card_key(character), []):
+            if not _in_set(c, set_name):
+                continue
+            key = card_key(card_full_name(c))
+            if key not in best or _printing_rank(c) > _printing_rank(best[key]):
+                best[key] = c
+        return sorted(best.values(), key=_printing_rank, reverse=True)
+
+
+_card_index_cache: tuple[list[dict], CardIndex] | None = None
+
+
+def card_index() -> CardIndex:
+    """The index for the current LorcanaJSON data, built once per card list."""
+    global _card_index_cache
+    cards = fetch_lorcana_json()
+    cached = _card_index_cache
+    if cached is None or cached[0] is not cards:
+        cached = _card_index_cache = (cards, CardIndex(cards))
+    return cached[1]
+
+
+def is_card_name(text: str) -> bool:
+    """True if text is exactly a card's full name, ignoring spelling details."""
+    return card_index().find(text) is not None
+
+
+@dataclass(frozen=True)
+class CardMatch:
+    """What match_card found.
+
+    kind: "exact" (full name), "character" (bare character name), "fuzzy" (a
+    confident close match) or "none". `card` is None only for "none".
+    `versions` lists every card with that character name, for "character".
+    `suggestions` holds up to 3 "did you mean" cards, for "none".
     """
-    candidates = score_candidates(name, set_name)
-    return candidates[0][1] if candidates else None
+    kind: str
+    card: dict | None = None
+    versions: list[dict] = field(default_factory=list)
+    suggestions: list[dict] = field(default_factory=list)
+
+
+def match_card(name: str, set_name: str = "", strict: bool = False) -> CardMatch:
+    """Find the card a name refers to: exact full name first, then exact
+    character name (newest version), then a confident fuzzy match.
+
+    strict=True is for deck lists, where a wrong guess corrupts the result: it
+    accepts only a full name, or a character name that belongs to one card.
+    """
+    index = card_index()
+    card = index.find(name, set_name)
+    if card:
+        return CardMatch("exact", card)
+    versions = index.versions(name, set_name)
+    if len(versions) == 1 or (versions and not strict):
+        return CardMatch("character", versions[0], versions=versions)
+    if versions:
+        return CardMatch("none", suggestions=versions[:3])
+
+    fuzzy = _classify_candidates(name, score_candidates(name, set_name))
+    cards = [c for _, c in fuzzy["candidates"]]
+    if fuzzy["match_type"] == "resolved" and not strict:
+        return CardMatch("fuzzy", cards[0])
+    if not cards:
+        # "Diablo - Wrong Subtitle": offer that character's real cards.
+        cards = index.versions(re.split(r"\s[-–—]\s", name)[0], set_name)[:3]
+    return CardMatch("none", suggestions=cards)
+
+
+def search_card(name: str, set_name: str = "") -> dict | None:
+    """The card match_card finds for this name, or None. Use match_card when
+    you need to know how it matched, or suggestions for a name that didn't."""
+    return match_card(name, set_name).card
 
 # ── Fuzzy card resolution ────────────────────────────────────────────────────────
 
-_WORD_RE = re.compile(r"[a-z0-9]+")
-
-
 def _tokenize(text: str) -> list[str]:
-    return _WORD_RE.findall(text.lower())
+    return name_key(text).split()
 
 
 def _token_match(query_token: str, card_token: str) -> bool:
@@ -838,7 +946,9 @@ def _token_match(query_token: str, card_token: str) -> bool:
     Exact match always counts. Substring containment only kicks in once both
     tokens are 3+ letters — otherwise short tokens like "o" or "of" become
     accidental substrings of unrelated long words (e.g. "te" is a substring of
-    "musketeer") and pollute the results. Fuzzy-ratio matching (for typos like
+    "musketeer") and pollute the results. A card word inside a longer query word
+    must also be most of it, so "princess" matches "princesses" but "here" doesn't
+    match "vitalisphere". Fuzzy-ratio matching (for typos like
     "musketer" vs "musketeer") requires 5+ letters on both sides — below that,
     unrelated short words collide too easily ("elsa" vs "elisa" scores 0.89).
     """
@@ -846,10 +956,15 @@ def _token_match(query_token: str, card_token: str) -> bool:
         return True
     if len(query_token) < 3 or len(card_token) < 3:
         return False
-    if query_token in card_token or card_token in query_token:
+    if query_token in card_token:
+        return True
+    if card_token in query_token and len(card_token) >= 0.75 * len(query_token):
         return True
     if len(query_token) >= 5 and len(card_token) >= 5:
-        return difflib.SequenceMatcher(None, query_token, card_token).ratio() >= 0.85
+        matcher = difflib.SequenceMatcher(None, query_token, card_token)
+        # The quick ratios are cheap upper bounds that rule out most pairs.
+        return (matcher.real_quick_ratio() >= 0.85 and matcher.quick_ratio() >= 0.85
+                and matcher.ratio() >= 0.85)
     return False
 
 
@@ -892,22 +1007,14 @@ def _card_score(query_tokens: list[str], card: dict) -> float:
     return recall * 0.85 + precision * 0.15
 
 
-def _set_recency(card: dict) -> int:
-    """Higher = more recent. Non-numeric set codes (promo sets) sort last."""
-    try:
-        return int(card.get("setCode"))
-    except (TypeError, ValueError):
-        return -1
-
-
 def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]:
     """Score every LorcanaJSON card against a fuzzy query.
 
     Tolerates missing dashes/subtitles, word order, and minor typos. An exact
     fullName match always scores 1.0. Ties (e.g. a bare character name like
     "Elsa" matching every version of that character) are broken by set
-    recency. Cards are deduplicated by fullName, keeping the best-scoring /
-    most recent instance. Returns (score, card) pairs sorted best-first;
+    recency. Printings of one card are merged, keeping the newest regular one.
+    Returns (score, card) pairs sorted best-first;
     empty if nothing scores above zero.
     """
     lj_cards = fetch_lorcana_json()
@@ -916,11 +1023,7 @@ def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]
         return []
 
     if set_name:
-        set_name_lower = set_name.lower()
-        lj_cards = [
-            c for c in lj_cards
-            if set_name_lower in LJCODE_TO_SETNAME.get(str(c.get("setCode")), "").lower()
-        ]
+        lj_cards = [c for c in lj_cards if _in_set(c, set_name)]
 
     query_token_set = set(query_tokens)
     best_by_name: dict[str, tuple[float, dict]] = {}
@@ -928,14 +1031,15 @@ def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]
         score = _card_score(query_tokens, c)
         if score <= 0:
             continue
-        full_name = c.get("fullName", "")
+        full_name = card_full_name(c)
         # Token-set equality catches "jafar newly crowned" == "Jafar - Newly
         # Crowned" even though punctuation/word order differ.
         if query_token_set == set(_tokenize(full_name)):
             score = 1.0
-        existing = best_by_name.get(full_name)
-        if existing is None or (score, _set_recency(c)) > (existing[0], _set_recency(existing[1])):
-            best_by_name[full_name] = (score, c)
+        key = card_key(full_name)
+        existing = best_by_name.get(key)
+        if existing is None or (score, _printing_rank(c)) > (existing[0], _printing_rank(existing[1])):
+            best_by_name[key] = (score, c)
 
     return sorted(best_by_name.values(), key=lambda sc: (sc[0], _set_recency(sc[1])), reverse=True)
 
@@ -946,22 +1050,30 @@ _NOT_FOUND_FLOOR = 0.35
 # to auto-resolve instead of asking the user to disambiguate.
 _RESOLVED_MIN_SCORE = 0.85
 _RESOLVED_MIN_GAP = 0.15
+# A typo in an otherwise complete name ("Goofy - Musketer"): how alike the two
+# names must be letter by letter, and how far ahead of the next closest.
+_TYPO_MIN_RATIO = 0.9
+_TYPO_MIN_GAP = 0.05
 
 
-def resolve_card(query: str, set_name: str = "") -> dict:
-    """Classify a fuzzy card query as resolved / ambiguous / not_found.
+def _typo_match(query: str, candidates: list[tuple[float, dict]]) -> tuple[float, dict] | None:
+    """The candidate whose full name is nearly identical to the query, if one
+    clearly is. Only the top scorers are compared."""
+    key = name_key(query)
+    ratios = sorted(
+        ((difflib.SequenceMatcher(None, key, card_key(card_full_name(c))).ratio(), i)
+         for i, (_, c) in enumerate(candidates[:10])),
+        reverse=True,
+    )
+    if not ratios or ratios[0][0] < _TYPO_MIN_RATIO:
+        return None
+    if len(ratios) > 1 and ratios[0][0] - ratios[1][0] < _TYPO_MIN_GAP:
+        return None
+    return candidates[ratios[0][1]]
 
-    Returns {"match_type": "resolved" | "ambiguous" | "not_found",
-             "candidates": [(score, card), ...]}.
 
-    "resolved" means one candidate is confident and clearly ahead of the
-    runner-up (candidates has exactly 1 entry). "ambiguous" means several
-    candidates are plausible — e.g. a bare name like "Elsa" matching every
-    version of that character, or a vague query like "big pete" that only
-    partially identifies a card — and returns the top 3. "not_found" means
-    nothing cleared the noise floor.
-    """
-    candidates = score_candidates(query, set_name)
+def _classify_candidates(query: str, candidates: list[tuple[float, dict]]) -> dict:
+    """Turn score_candidates output into resolve_card's result shape."""
     if not candidates or candidates[0][0] < _NOT_FOUND_FLOOR:
         return {"match_type": "not_found", "candidates": []}
 
@@ -970,7 +1082,32 @@ def resolve_card(query: str, set_name: str = "") -> dict:
     if top_score >= _RESOLVED_MIN_SCORE and top_score - runner_up >= _RESOLVED_MIN_GAP:
         return {"match_type": "resolved", "candidates": candidates[:1]}
 
+    typo = _typo_match(query, candidates)
+    if typo:
+        return {"match_type": "resolved", "candidates": [typo]}
     return {"match_type": "ambiguous", "candidates": candidates[:3]}
+
+
+def resolve_card(query: str, set_name: str = "") -> dict:
+    """Classify a card query as resolved / ambiguous / not_found.
+
+    Returns {"match_type": "resolved" | "ambiguous" | "not_found",
+             "candidates": [(score, card), ...]}.
+
+    "resolved" means the query is a card's exact name, or one candidate is
+    confident and clearly ahead of the runner-up (candidates has exactly 1
+    entry). "ambiguous" means several candidates are plausible — e.g. a bare
+    name like "Elsa" matching every version of that character, or a vague
+    query like "big pete" that only partially identifies a card — and returns
+    the top 3. "not_found" means nothing cleared the noise floor.
+    """
+    index = card_index()
+    exact = index.find(query, set_name)
+    versions = [exact] if exact else index.versions(query, set_name)
+    if versions:
+        match_type = "resolved" if len(versions) == 1 else "ambiguous"
+        return {"match_type": match_type, "candidates": [(1.0, c) for c in versions[:3]]}
+    return _classify_candidates(query, score_candidates(query, set_name))
 
 # ── Card search / filtering ─────────────────────────────────────────────────────
 
@@ -1003,15 +1140,16 @@ def dedupe_by_full_name(cards: list[dict]) -> list[dict]:
     allCards.json lists each printing as a separate entry, so the same card
     (e.g. a base + Enchanted pair) can appear twice with identical gameplay
     stats — see CLAUDE.md's note that Enchanted/Epic cards are gameplay-
-    identical to their base version. Keeps the first occurrence of each name.
+    identical to their base version. Spelling variants of one name ("Let It Go"
+    / "Let it Go") are one card. Keeps the first occurrence of each name.
     """
     seen: set[str] = set()
     result = []
     for c in cards:
-        full_name = c.get("fullName", "")
-        if full_name in seen:
+        key = card_key(c.get("fullName", ""))
+        if key in seen:
             continue
-        seen.add(full_name)
+        seen.add(key)
         result.append(c)
     return result
 

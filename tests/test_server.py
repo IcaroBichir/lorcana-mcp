@@ -52,7 +52,7 @@ def test_lookup_card_notes_coconut_name_twin():
                "setCode": "5", "number": 1, "cost": 3, "color": "Emerald", "type": "Character",
                "rarity": "Rare", "abilities": []}
     with patch.object(server, "fetch_format_coconut_cards", return_value=_COCONUT), \
-         patch.object(server, "search_card", return_value=printed), \
+         patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[printed]), \
          patch.object(server, "_duels_lookup_card", return_value=None):
         out = server.lookup_card("Robin Hood - Sneaky Sleuth")
     assert "Format Coconut also has a card named **Robin Hood - Sneaky Sleuth**" in out
@@ -333,6 +333,98 @@ class TestResolveCard:
         assert "No card found" in result
 
 
+# ── lookup_card matching ───────────────────────────────────────────────────────
+
+class TestLookupCardMatching:
+    def _run(self, name, set_name=""):
+        from lorcana_mcp.server import lookup_card
+        cards = _RESOLVE_CARDS + [_lj("Sabotage", None, setCode="12"),
+                                  _lj("The Sabotage Crew", None, setCode="13")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards), \
+             patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[]), \
+             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
+            return lookup_card(name, set_name)
+
+    def test_exact_name_beats_newer_partial_match(self):
+        assert self._run("sabotage").startswith("**Sabotage**")
+
+    def test_bare_character_returns_newest_and_counts_the_rest(self):
+        out = self._run("Elsa")
+        assert out.startswith("**Elsa - Snow Queen**")
+        assert "1 other version exists" in out
+
+    def test_close_match_is_labelled(self):
+        out = self._run("Goofy - Musketer")
+        assert "closest match" in out.splitlines()[0]
+        assert "**Goofy - Musketeer**" in out
+
+    def test_unknown_name_gives_suggestions_not_a_card(self):
+        out = self._run("Zorp Elsa")
+        assert out.startswith('No card found matching "Zorp Elsa".')
+        assert "Did you mean: Elsa - Snow Queen; Elsa - Spirit of Winter?" in out
+
+
+def test_lookup_card_promo_does_not_take_another_cards_legality():
+    from lorcana_mcp import server
+    promo = _lj("Stitch", "Abomination", setCode="1", number=21, rarity="Special")
+    duels = [_duels("1-21", "Stitch - Carefree Surfer", "core"),
+             _duels("1-125", "Stitch - Abomination", "infinity")]
+    with patch.object(server, "fetch_duels_ink", return_value=duels):
+        out = server._format_card_detail(promo)
+    assert "Legal in: Infinity" in out and "Core EN" not in out
+
+
+# ── filter_collection — duels.ink legality ─────────────────────────────────────
+
+def test_filter_collection_matches_by_name(csv_file):
+    from lorcana_mcp.server import filter_collection
+    path = csv_file([
+        # an old printing of a card reprinted in a Core set, in TCGPlayer spelling
+        {"Set Name": "The First Chapter", "Product Name": "Mama  Imelda", "Number": "130/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "2"},
+        {"Set Name": "The First Chapter", "Product Name": "Rotated Out", "Number": "1/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "1"},
+        {"Set Name": "Hyperia City", "Product Name": "Ink Drop", "Ink": "", "Add to Quantity": "1"},
+    ])
+    duels = [_duels("10-133", "Mamá Imelda", "core"), _duels("1-1", "Rotated Out", "infinity")]
+    with patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels):
+        out = filter_collection(path, "core")
+    assert "1 unique cards · 2 total copies" in out
+    assert "Rotated Out" not in out
+    assert "1 rows skipped" in out
+
+
+# ── lookup_card matching ───────────────────────────────────────────────────────
+
+class TestLookupCardMatching:
+    def _run(self, name, set_name=""):
+        from lorcana_mcp.server import lookup_card
+        cards = _RESOLVE_CARDS + [_lj("Sabotage", None, setCode="12"),
+                                  _lj("The Sabotage Crew", None, setCode="13")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards), \
+             patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[]), \
+             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
+            return lookup_card(name, set_name)
+
+    def test_exact_name_beats_newer_partial_match(self):
+        assert self._run("sabotage").startswith("**Sabotage**")
+
+    def test_bare_character_returns_newest_and_counts_the_rest(self):
+        out = self._run("Elsa")
+        assert out.startswith("**Elsa - Snow Queen**")
+        assert "1 other version exists" in out
+
+    def test_close_match_is_labelled(self):
+        out = self._run("Goofy - Musketer")
+        assert "closest match" in out.splitlines()[0]
+        assert "**Goofy - Musketeer**" in out
+
+    def test_unknown_name_gives_suggestions_not_a_card(self):
+        out = self._run("Zorp Elsa")
+        assert out.startswith('No card found matching "Zorp Elsa".')
+        assert "Did you mean: Elsa - Snow Queen; Elsa - Spirit of Winter?" in out
+
+
 def test_lookup_card_promo_does_not_take_another_cards_legality():
     from lorcana_mcp import server
     promo = _lj("Stitch", "Abomination", setCode="1", number=21, rarity="Special")
@@ -513,6 +605,14 @@ class TestFindSongSynergies:
             result = find_song_synergies(cost=5, collection_csv=path)
         assert "3x" in result
         assert "Not owned" in result  # Plain Expensive isn't in the CSV
+
+    def test_exact_song_name_with_capitalisation_twin(self):
+        from lorcana_mcp.server import find_song_synergies
+        pool = _SONG_POOL + [_song("Let It Go", 5), _song("Let it Go", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool), \
+             patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            result = find_song_synergies(song_name="Let It Go")
+        assert "Characters that can sing" in result
 
     def test_fetch_failure_returns_error(self):
         from lorcana_mcp.server import find_song_synergies

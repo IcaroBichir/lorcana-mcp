@@ -271,7 +271,7 @@ The server checks PyPI about once a day and, if you're behind, prints a one-line
 |---|---|
 | Client shows the server as "failed" / it never connects | Run `uvx lorcana-mcp serve` in a terminal. If that errors, the problem is your Python/`uv` setup, not the client. If it prints nothing and waits, that's correct — it's a stdio server. |
 | `command not found: uvx` (or `lorcana-mcp`) | `uv` / the package isn't on the `PATH` the client sees. Use an absolute path to the executable (`which uvx`) in the config, or install via the other method in [Prerequisites](#prerequisites). |
-| "not found" for a card you know exists | Ask for it by an informal name so the server uses `resolve_card` (fuzzy) instead of `lookup_card` (exact) — e.g. "find goofy musketeer". |
+| "not found" for a card you know exists | Check the suggestions in the reply, or ask for the character alone (e.g. "find Goofy") so `resolve_card` lists the choices. |
 | Prices or card data look stale or wrong | `lorcana-mcp cache clear`, then retry. Data is cached for 24 hours. |
 | Enrich "can't find the file" | Pass an **absolute** path. `~` and relative paths don't resolve the way you expect from inside the server. |
 | A brand-new set isn't resolving | [Open an issue](https://github.com/IcaroBichir/lorcana-mcp/issues) — a set-name mapping needs adding. |

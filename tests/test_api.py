@@ -22,6 +22,9 @@ from lorcana_mcp.api import (
     score_candidates,
     resolve_card,
     search_card,
+    match_card,
+    card_key,
+    CardIndex,
     duels_card_for,
     singer_value,
     is_song,
@@ -428,6 +431,13 @@ class TestTokenMatch:
     def test_substring_match_3plus_chars(self):
         assert _token_match("muske", "musketeer") is True
 
+    @pytest.mark.parametrize("query,card_word", [("vitalisphere", "here"), ("characters", "act")])
+    def test_short_card_word_inside_long_query_word_does_not_match(self, query, card_word):
+        assert _token_match(query, card_word) is False
+
+    def test_plural_query_still_matches(self):
+        assert _token_match("princesses", "princess") is True
+
     def test_fuzzy_typo_5plus_chars(self):
         assert _token_match("musketer", "musketeer") is True
 
@@ -572,6 +582,87 @@ class TestSearchCardUsesScoring:
             assert search_card("xyzabc123") is None
 
 
+    def test_exact_name_is_always_resolved(self):
+        cards = _FUZZY_CARDS + [
+            _lj("Break", None, setCode="1"), _lj("Break Free", None, setCode="12"),
+            _lj("Let It Go", None, setCode="1"), _lj("Let it Go", None, setCode="11"),
+        ]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards):
+            for name in ("Break", "let it go", "Goofy – Musketeer"):
+                result = resolve_card(name)
+                assert result["match_type"] == "resolved"
+                assert card_key(result["candidates"][0][1]["fullName"]) == card_key(name)
+
+    def test_typo_in_full_name_resolves(self):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_FUZZY_CARDS):
+            result = resolve_card("Goofy - Musketer")
+        assert result["match_type"] == "resolved"
+        assert result["candidates"][0][1]["fullName"] == "Goofy - Musketeer"
+
+
+class TestMatchCard:
+    _CARDS = _FUZZY_CARDS + [
+        _lj("Break", None, setCode="1"), _lj("Break Free", None, setCode="12"),
+        _lj("Héctor Rivera", "Gone to Pieces", setCode="14"),
+        _lj("Dragon Fire", None, setCode="1", number=130, rarity="Uncommon"),
+        _lj("Dragon Fire", None, setCode="10", number=133, rarity="Common"),
+        _lj("Dragon Fire", None, setCode="12", number=9, rarity="Special"),
+    ]
+
+    def _match(self, *args, **kwargs):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=self._CARDS):
+            return match_card(*args, **kwargs)
+
+    def test_exact_name_beats_newer_partial_match(self):
+        match = self._match("Break")
+        assert (match.kind, match.card["fullName"]) == ("exact", "Break")
+
+    def test_accents_and_punctuation_do_not_matter(self):
+        assert self._match("hector rivera: gone to pieces", strict=True).kind == "exact"
+
+    def test_promo_suffix_is_ignored(self):
+        assert self._match("Goofy - Musketeer (Promo)", strict=True).kind == "exact"
+
+    def test_newest_regular_printing_wins_over_newer_promo(self):
+        assert self._match("Dragon Fire").card["number"] == 133
+
+    def test_set_name_picks_the_printing(self):
+        assert self._match("Dragon Fire", "The First Chapter").card["number"] == 130
+
+    def test_bare_character_returns_newest_with_all_versions(self):
+        match = self._match("elsa")
+        assert (match.kind, match.card["fullName"]) == ("character", "Elsa - Ice Maker")
+        assert len(match.versions) == 3
+
+    def test_strict_accepts_character_with_one_card_only(self):
+        assert self._match("Héctor Rivera", strict=True).kind == "character"
+        several = self._match("Elsa", strict=True)
+        assert several.card is None and len(several.suggestions) == 3
+
+    def test_fuzzy_only_when_not_strict(self):
+        assert self._match("Goofy - Musketer").kind == "fuzzy"
+        strict = self._match("Goofy - Musketer", strict=True)
+        assert strict.card is None
+        assert [c["fullName"] for c in strict.suggestions] == ["Goofy - Musketeer"]
+
+    def test_weak_match_is_not_a_card(self):
+        match = self._match("Zorp Elsa")
+        assert match.kind == "none" and match.suggestions
+
+    def test_wrong_subtitle_suggests_that_characters_cards(self):
+        match = self._match("Jafar - Completely Made Up Subtitle Here")
+        assert match.kind == "none"
+        assert [c["fullName"] for c in match.suggestions] == ["Jafar - Newly Crowned"]
+
+    def test_index_built_once_per_card_list(self):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=self._CARDS), \
+             patch("lorcana_mcp.api.CardIndex", wraps=CardIndex) as build:
+            match_card("Break")
+            first = build.call_count
+            match_card("Dragon Fire")
+        assert first <= 1 and build.call_count == first
+
+
 # ── song synergies: singer_value / is_song / find_song_singers ─────────────────
 
 def _character(name, cost, color="Amber", singer=None, colors=None):
@@ -686,6 +777,10 @@ class TestDedupeByFullName:
         a = {"fullName": "Goofy - Musketeer"}
         b = {"fullName": "Elsa - Snow Queen"}
         assert dedupe_by_full_name([a, b]) == [a, b]
+
+    def test_spelling_variants_are_one_card(self):
+        a, b = {"fullName": "Let It Go"}, {"fullName": "Let it Go"}
+        assert dedupe_by_full_name([a, b]) == [a]
 
     def test_empty_list(self):
         assert dedupe_by_full_name([]) == []

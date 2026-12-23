@@ -7,7 +7,7 @@ from collections import Counter
 from mcp.server.fastmcp import FastMCP
 
 from .api import (
-    search_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
+    match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
     fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
     DUELS_FORMAT_LABELS, lj_card_format_legal,
     fetch_lorcana_json, fetch_lorcana_sets, filter_cards, filter_by_format,
@@ -355,29 +355,25 @@ def _format_card_detail(card: dict) -> str:
 @mcp.tool()
 def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
     """
-    Look up one specific, already-known Lorcana card by (near-)exact name and
-    return its full stats, abilities, and format legality in one call.
+    Look up one specific, already-known Lorcana card by name and return its
+    full stats, abilities, and format legality in one call.
 
-    Behavior: tries an exact name match against LorcanaJSON first, then falls
-    back to a plain substring match — this is simple matching, not fuzzy
-    scoring. If the same card name exists across multiple sets/printings and
-    `set_name` isn't given, it silently returns the most recent printing
-    rather than listing the alternatives (Enchanted/Epic/promo variants are
-    gameplay-identical to the base card either way, so this rarely matters
-    for stats — but a specific older printing's card ID/legality nuance won't
-    surface without `set_name`). Card data (LorcanaJSON + duels.ink) is
-    fetched live and cached on disk for 24h — see `lorcana-mcp cache stats` /
-    `cache clear` if you suspect stale data right after a new set drops.
+    Matching, in order (case, accents and punctuation never matter):
+      1. The exact full name ("Mirage - Super Recruiter").
+      2. An exact character name ("Mirage"). If that character has several
+         cards, returns the newest and says how many others exist.
+      3. A confident close match ("goofy musketer"), labelled as such.
+    Anything else returns "No card found" with up to 3 suggestions.
 
-    Usage guidelines: reach for this first when you already have a specific
-    printed card name (even with the subtitle omitted, e.g. "Mirage") — it's
-    the cheapest, most precise lookup. If it returns "no card found" for a
-    name you're unsure is spelled/formatted correctly (informal phrasing,
-    missing dashes, a likely typo, or a bare first name meant to cover several
-    printings), retry with `resolve_card` instead, which fuzzy-matches and
-    will disambiguate multiple candidates rather than failing outright. For
-    browsing/filtering many cards by criteria instead of one known name, use
-    `search_cards`.
+    If the card was printed more than once, this shows the newest regular
+    printing unless `set_name` picks another (all printings play the same;
+    use `list_printings` to compare them). Card data (LorcanaJSON + duels.ink)
+    is fetched live and cached on disk for 24h — see `lorcana-mcp cache stats`
+    / `cache clear` if you suspect stale data right after a new set drops.
+
+    Usage guidelines: reach for this first when you have a printed card name.
+    For vague or partial names, `resolve_card` lists the candidates to choose
+    from. To browse many cards by criteria, use `search_cards`.
 
     Format Coconut cards (the multiplayer beta's always-on "commander" cards)
     live in a separate pool. Pass format="coconut" to look one up: it returns
@@ -406,10 +402,22 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
                     + _coconut_card_menu(pool))
         return _format_coconut_detail(coconut)
 
-    card = search_card(name, set_name)
+    match = match_card(name, set_name)
+    card = match.card
     if not card:
-        return f'No card found matching "{name}"' + (f' in set "{set_name}"' if set_name else "") + "."
+        return (f'No card found matching "{name}"'
+                + (f' in set "{set_name}"' if set_name else "") + "."
+                + _did_you_mean([card_full_name(c) for c in match.suggestions]))
     out = _format_card_detail(card)
+    if match.kind == "fuzzy":
+        out = f'_No card is named exactly "{name}". This is the closest match._\n\n' + out
+    others = len(match.versions) - 1
+    if others > 0:
+        out += (
+            f"\n\n_This is the newest {card.get('name')}. {others} other "
+            f"{'version exists' if others == 1 else 'versions exist'}; "
+            f"list_printings(\"{card.get('name')}\") shows them all._"
+        )
     twin = _coconut_name_twin(card_full_name(card))
     if twin:
         out += (
@@ -418,6 +426,11 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
             "lookup_card(name, format=\"coconut\") for the Coconut version._"
         )
     return out
+
+
+def _did_you_mean(names: list[str]) -> str:
+    """A " Did you mean: A; B?" sentence for these card names, or "" if none."""
+    return f" Did you mean: {'; '.join(names)}?" if names else ""
 
 
 def _coconut_display_name(c: dict) -> str:
@@ -477,14 +490,15 @@ def resolve_card(name: str, set_name: str = "") -> str:
     """
     Resolve an informal, misspelled, or subtitle-less card name to specific card(s).
 
-    Unlike lookup_card's simple substring match, this tokenizes the query and
-    scores it against every card's name and subtitle, tolerating missing
-    dashes ("goofy musketeer"), missing subtitles ("Elsa" — which returns all
-    her versions), word order, and minor typos ("musketer"). Use this when
-    lookup_card fails or when you're not sure of a card's exact printed name.
+    An exact card name always resolves to that card. Otherwise this scores the
+    query against every card's name and subtitle, tolerating missing subtitles
+    ("Elsa", which lists her newest versions), word order, and minor typos
+    ("musketer"). Unlike lookup_card, which picks the newest version of a bare
+    character name, this lists the choices. Use it when you're not sure which
+    card is meant.
 
     Returns one of three shapes:
-      - A single confident match: full card detail (same as lookup_card).
+      - A single exact or confident match: full card detail (same as lookup_card).
       - Multiple plausible matches: a ranked top-3 list with confidence scores,
         for you to disambiguate (e.g. "Pete" with no further qualifier, or a
         bare character name matching several printings).

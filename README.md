@@ -56,9 +56,9 @@ Fourteen tools are available in Claude once the server is running:
 | Tool                  | What it does |
 |-----------------------|---|
 | `enrich_csv`          | Enriches a raw TCGPlayer export with Ink, Cost, Type, Subtypes, STR/WIL/Lore, Inkable, Keywords, and Abilities. Writes an enriched CSV and a dreamborn.ink-ready import file next to the input. `refresh_prices=True` also refreshes TCG Market Price with a live tcgcsv.com lookup. |
-| `lookup_card`         | Looks up any card by name. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
+| `lookup_card`         | Looks up any card by name: exact name first, then a bare character name (newest version), then a labelled close match. Unknown names get suggestions. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
 | `resolve_card`        | Fuzzy-resolves an informal, misspelled, or subtitle-less card name (e.g. "goofy musketeer", "elsa"). Returns a single confident match, a ranked top-3 to disambiguate, or nothing found. |
-| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and cheapest market price. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
+| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: each printing's set, number and rarity, plus cost, stats, per-format legality, and cheapest market price. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
 | `search_cards`        | Searches the full card pool by color, type, rarity, set, cost range, keyword, ability text, or subtype — with pagination. |
 | `find_song_synergies` | Finds every character that can sing a given song (or a raw cost threshold), split into Singer-keyword discount picks and plain cost-qualifiers. Optionally flags which ones you own. |
 | `filter_collection`   | Filters your collection to cards legal in a given format: `core`, `infinity`, `core_zh`, `core_ja`, or `poorcana`. |
@@ -381,8 +381,8 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 | Their raw TCGPlayer export turned into a real database | `enrich_csv` | — |
 | To bring stale prices up to date without re-exporting | `enrich_csv` with `refresh_prices=True` | manually curling TCGPlayer |
 | Stats on a card whose exact name they gave you | `lookup_card` | — |
-| A card by an informal, partial, or misspelled name (e.g. "goofy musketeer", "big pete", "elsa") | `resolve_card` | `lookup_card` — it only does plain substring matching and will falsely report "not found" for anything without exact dashes/spelling |
-| Which printing of a card is legal in a format / cheapest to buy / whether it got an Enchanted | `list_printings` (pass `fmt` for a legality column) | `lookup_card` — it silently returns only the newest printing |
+| A card by an informal, partial, or misspelled name (e.g. "goofy musketeer", "big pete", "elsa") | `resolve_card` | `lookup_card` — for a bare character name it shows only the newest version, and for a vague name it returns suggestions instead of a card |
+| Which printing of a card is legal in a format / cheapest to buy / whether it got an Enchanted | `list_printings` (pass `fmt` for a legality column) | `lookup_card` — it shows only the newest printing |
 | To browse/filter the whole card pool (by color, type, rarity, set, cost, keyword, ability text, subtype) | `search_cards` | — |
 | Singer combos / "who can sing this song for free" | `find_song_synergies` | — |
 | Format legality of their collection (Core, Infinity, Poorcana, etc.) | `filter_collection` | — |
@@ -398,7 +398,7 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 ### Hard rules
 
 1. **Always pass absolute paths** for `csv_path` / `input_path` / `collection_csv`. Relative paths resolve against the server process's cwd, not the user's — this fails silently or points at the wrong file. If you don't have an absolute path, ask the user or find the file first.
-2. **Default to `resolve_card` over `lookup_card`** unless the user gave you a name you're confident is exact and correctly spelled. When in doubt, `resolve_card` is strictly more forgiving and costs nothing extra.
+2. **Default to `resolve_card` over `lookup_card`** unless the user gave you a name you're confident is exact and correctly spelled. When in doubt, `resolve_card` lists the possible cards and costs nothing extra.
 3. **Never hand-roll price lookups.** `find_song_synergies`, `what_am_i_missing`, and `build_deck` already call tcgcsv.com internally with 24h caching and cheapest-printing logic. Don't `curl` TCGPlayer or scrape prices yourself.
 4. **Gameplay is identical across printings** (base, Enchanted, Epic, promo — same name, cost, stats, abilities). Every price-aware tool already picks the cheapest printing automatically; don't second-guess a suspiciously low result, and don't treat rarity as a gameplay signal. Use `list_printings` when the user needs the per-printing breakdown (which one is legal in a format, which is cheapest, whether it got an Enchanted).
 5. **If a user says data looks wrong or stale**, suggest `lorcana-mcp cache clear` before assuming a tool is broken — card and price data is cached 24h.
