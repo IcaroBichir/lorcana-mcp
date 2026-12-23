@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 from collections import Counter
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
@@ -22,6 +23,7 @@ from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
     resolve_theme, compute_theme_synergy, best_theme_ink_pair, is_theme_member, is_theme_payoff,
     compute_shift_synergy, compute_coconut_synergy, ensure_coconut_associated_card,
+    coconut_copy_caps, strip_associated_copy_rule, printed_copy_limit,
 )
 from .sealed import (
     INK_COLORS as SEALED_INKS, SEALED_DECK_SIZE, resolve_pool as resolve_sealed_pool,
@@ -29,7 +31,7 @@ from .sealed import (
     _color_subset_ok as _sealed_subset,
 )
 from .meta import format_meta_snapshot
-from .names import strip_promo_suffix
+from .names import name_key, strip_promo_suffix
 from .update_check import startup_stderr_notice, get_meta_notice
 
 mcp = FastMCP(
@@ -38,6 +40,7 @@ mcp = FastMCP(
         "Use these tools to enrich Disney Lorcana TCG collection exports from TCGPlayer, "
         "look up individual card data, resolve an informal/misspelled card name, "
         "search the full card pool by filters, find characters that can sing a given song, "
+        "compare every printing of a card side by side (list_printings), "
         "filter a collection by play format, "
         "audit an enriched collection for stale or wrong card data, "
         "analyze a deck list for curve, composition, and format legality, "
@@ -53,6 +56,19 @@ mcp = FastMCP(
         "tips; ask which deck the player was on if you don't know, and pass it along."
     ),
 )
+
+
+def _set_server_version(server: FastMCP) -> None:
+    """Report this package's version instead of the MCP SDK's. FastMCP has no
+    public setting for it, so a change to the private attribute or a checkout
+    that isn't installed just leaves the default."""
+    try:
+        server._mcp_server.version = _pkg_version("lorcana-mcp")
+    except (AttributeError, PackageNotFoundError):
+        pass
+
+
+_set_server_version(mcp)
 
 
 def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float]]:
@@ -453,15 +469,11 @@ def _coconut_name_twin(full_name: str) -> dict | None:
         pool = fetch_format_coconut_cards()
     except Exception:
         return None
-    key = _norm_name(full_name)
+    key = name_key(full_name)
     for c in pool:
-        if _norm_name(_coconut_display_name(c)) == key:
+        if name_key(_coconut_display_name(c)) == key:
             return c
     return None
-
-
-def _norm_name(n: str) -> str:
-    return " ".join(n.replace("\u2013", "-").replace('"', "").split()).casefold()
 
 
 def _format_coconut_detail(c: dict) -> str:
@@ -475,16 +487,15 @@ def _format_coconut_detail(c: dict) -> str:
     lines.append("")
     lines.append("**Abilities:**")
     for ab in c.get("abilities", []):
-        eff = (ab.get("effect") or ab.get("fullText") or "").strip()
-        if eff.lower().startswith("you can have up to 4 copies"):
-            continue
+        eff = strip_associated_copy_rule(ab.get("effect") or ab.get("fullText") or "", c)
         if eff:
             lines.append(f"- {eff}")
     lines.append("")
     lines.append(
         "Coconut cards are never played: the card sits outside your deck as a passive "
-        "ability for the whole game. Deck rules: up to 3 inks (one must match), 60+ "
-        "cards, singleton except the associated character, first to 25 lore. "
+        "ability for the whole game. Deck rules: up to 3 inks (including the card's "
+        "own), 60+ cards, singleton except the associated character and any card an ability "
+        "names, first to 25 lore. "
         "Format Coconut is in open beta, so abilities can change."
     )
     img = (c.get("images") or {}).get("full")
@@ -1482,55 +1493,63 @@ _BUILD_DECK_DISCLAIMER = (
     "stat efficiency, and keyword value. It has scoped synergy awareness for named "
     "Shift/Duo Shift/Combo Shift/Potato Shift payoffs (boosted alongside their matching "
     "enablers — see \"Shift synergies built together\" above, if any landed) and, for "
-    "format=\"coconut\", a hand-curated tag per Coconut card (see CLAUDE.md's \"Format "
-    "Coconut\" section), but it still does not detect general multi-card combos or synergy "
-    "packages (e.g. the Merlin/Mim Bounce Loop, the Steelsong package, subtype-targeted "
-    "Shift like Floodborn/Madrigal/Puppy/Red Panda Shift — see CLAUDE.md's \"Key combos and "
-    "synergies\"). Review the decklist before playing; swap in known synergy pieces manually._"
+    "format=\"coconut\", a hand-curated tag per Coconut card, but it still does not detect "
+    "general multi-card combos or synergy packages (e.g. bounce loops, song packages, "
+    "subtype-targeted Shift like Floodborn/Madrigal/Puppy/Red Panda Shift). Review the "
+    "decklist before playing; swap in known synergy pieces manually._"
 )
 
 
-# Short, hand-written archetype hint per Coconut (keyed by the Coconut's own
-# `name` field, lowercased) — presentation only, purely to help a caller
-# pick between the 18 options in _coconut_card_menu. Deliberately separate
-# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring, not prose):
-# auto-generating readable phrasing from those mechanical tags produced
-# awkward repeated wording for cards with several tags (e.g. Moana's three
-# name_contains tags), so this is hand-tuned instead — same judgment calls
-# already written up in the project CLAUDE.md's "Format Coconut" section.
+# Short, hand-written archetype hint per Coconut, keyed by its `name` —
+# presentation only, to help a caller pick from _coconut_card_menu. Kept apart
+# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring): phrasing
+# generated from those mechanical tags reads badly.
 _COCONUT_FOCUS: dict[str, str] = {
-    "scar":            "Ally cost reduction",
-    "ariel":           "Princess + Song lore burst",
-    "winnie the pooh": "vanilla stat-stick value, beginner-friendly",
-    "stitch":          "cheap-character swarm/flood",
-    "ursula":          "Sing Together / big songs",
-    "mickey mouse":    "Mickey Mouse Shift chain",
-    "mufasa":          "one-time inkwell burst (once per game) into big finishers",
-    "nick wilde":      "items-matter, 4-item lore burst",
-    "snow white":      "Snow White + Seven Dwarfs combo",
-    "donald duck":     "Boost payoff",
-    "mr. incredible":  "Super challenge/removal",
-    "moana":           "Moana/Heihei/Pua ramp",
-    "john silver":     "Location tank",
-    "robin hood":      "one-shot board damage (once per game, no repeatable payoff)",
-    "tinker bell":     "damage amplifier",
-    "sisu":            "combat-stat questing (pairs with Ward/Resist)",
-    "pocahontas":      "lore/challenge control",
-    "dumbo":           "turn-1 activated (⟳) abilities",
+    "Scar": "Ally cost reduction",
+    "Ariel": "Princess + Song lore burst",
+    "Winnie the Pooh": "characters with no ability, draw as you play them",
+    "Stitch": "free cheap characters, Lilo and Stitch bonus",
+    "Ursula": "Sing Together / big songs",
+    "Mickey Mouse": "Mickey Mouse Shift chain",
+    "Mufasa": "inkwell ramp into big finishers",
+    "Nick Wilde": "items-matter, 4-item lore burst",
+    "Snow White": "Snow White + Seven Dwarfs combo",
+    "Donald Duck": "Boost payoff",
+    "Mr. Incredible": "Super challenge/removal",
+    "Moana": "Moana/Heihei/Pua ramp",
+    "John Silver": "quest from Locations to refill your hand",
+    "Robin Hood": "Robin Hood characters that ping damage",
+    "Tinker Bell": "damage amplifier",
+    "Sisu": "high-¤ characters that quest right away",
+    "Pocahontas": "quest without challenging",
+    "Dumbo": "turn-1 activated (⟳) abilities",
+    "Woody & Buzz Lightyear": "Toy cost reduction and draw",
+    "Belle & Beast": "draw when cost-5+ characters ready",
+    "Peter Pan & Tinker Bell": "Evasive questing",
+    "The Madrigal Family": "remove damage to ready characters",
+    "Aladdin & Genie": "third-card-drawn lore",
+    "The Vine": "Floodborn cost reduction",
+    "Darkwing Duck & Launchpad": "lore from winning challenges",
+    "Pete": "two actions a turn to lock a character",
+    "The Black Cauldron": "replay banished characters from the Cauldron",
+    "Merida": "characters entering exerted for lore",
+    "Judy Hopps": "Detective card filtering",
+    "Maui": "cheaper big actions",
 }
+_FOCUS_BY_KEY = {name_key(n): focus for n, focus in _COCONUT_FOCUS.items()}
 
 
 def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None = None) -> str:
-    """Markdown listing of the beta Format Coconut cards, grouped by ink,
+    """Markdown listing of the Format Coconut cards, grouped by ink,
     for build_deck(format="coconut") calls made with no coconut_card.
 
     filter_colors (e.g. {"Amber"}), if given, restricts the listing to only
-    those ink(s) instead of showing all 18 — used when the caller passed
+    those ink(s) instead of showing them all — used when the caller passed
     ink_colors without a coconut_card yet.
     """
     scope = ""
     if filter_colors:
-        coconut_cards = [c for c in coconut_cards if c.get("color") in filter_colors]
+        coconut_cards = [c for c in coconut_cards if filter_colors & set(_card_colors(c))]
         scope = f"{'/'.join(sorted(filter_colors))} "
     lines = [
         f'**Format Coconut** needs a `coconut_card` — pick one of the {len(coconut_cards)} '
@@ -1543,15 +1562,11 @@ def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None
     for color in sorted(by_color):
         lines.append(f"**{color}**")
         for c in sorted(by_color[color], key=lambda c: c.get("name", "")):
-            subtitle = (c.get("subtitle") or "").strip('"')
-            effect = next(
-                (ab.get("effect", "") for ab in c.get("abilities", [])
-                 if "up to 4 copies" not in ab.get("effect", "")),
-                "",
-            )
-            focus = _COCONUT_FOCUS.get((c.get("name") or "").strip().lower(), "")
+            effects = (strip_associated_copy_rule(ab.get("effect", ""), c) for ab in c.get("abilities", []))
+            effect = " ".join(e for e in effects if e)
+            focus = _FOCUS_BY_KEY.get(name_key(c.get("name") or ""), "")
             focus_suffix = f" _(Focus: {focus})_" if focus else ""
-            lines.append(f"- **{c.get('name')} - {subtitle}** — {effect}{focus_suffix}")
+            lines.append(f"- **{_coconut_display_name(c)}** — {effect}{focus_suffix}")
         lines.append("")
     if not coconut_cards:
         lines.append("_No Coconut cards found for that ink — this shouldn't happen; try again with no ink filter._")
@@ -1588,22 +1603,22 @@ def build_deck(
 
     format="coconut" builds for Format Coconut (Ravensburger's multiplayer
     singleton beta, open since 2026-07-28 — rules/card pool may still
-    change; see the project CLAUDE.md's "Format Coconut" section). It needs
-    coconut_card, allows up to 3 ink colors (one must match the Coconut's
-    own ink), has no rotation, and every released card is legal except the
+    change; 60+ cards, played to 25 lore). It needs
+    coconut_card, allows up to 3 ink colors (they must include the Coconut's
+    own ink, or both inks for a dual-ink Coconut), has no rotation, and every released card is legal except the
     Coconut beta ban list (currently Bend to My Will, banned 2026-11-03), and every card in the build is capped at 1
     copy except the Coconut's associated real character, which may run up
-    to 4 — this replaces the usual max-4-of-anything rule entirely. Call
+    to 4, as may any other card its text names (Pawpsicle for Nick Wilde) — this replaces the usual max-4-of-anything rule entirely. Call
     with format="coconut" and no coconut_card to get the full list of the
-    18 beta Coconuts to choose from.
+    beta Coconuts to choose from.
 
     Args:
         ink_colors: Comma-separated ink color(s), e.g. "Amber,Sapphire".
-                    1-2 colors for core/core_zh/core_ja/poorcana, 1-6 for
-                    infinity, 1-3 for coconut (must include the Coconut
-                    card's own ink — see coconut_card). May be omitted
+                    1-2 colors for core/core_zh/core_ja/poorcana/infinity,
+                    1-3 for coconut (must include the Coconut
+                    card's own ink or inks — see coconut_card). May be omitted
                     entirely when format="coconut" and coconut_card is also
-                    omitted — that combination just lists the 18 beta
+                    omitted — that combination just lists the beta
                     Coconut cards (filtered to the given ink(s), if any) and
                     doesn't build anything yet.
         mode: "collection", "ideal", or "market".
@@ -1614,7 +1629,7 @@ def build_deck(
                        group that will still be legal after the next
                        rotation event. No-op (with a note) for other formats.
         coconut_card: Required when format="coconut" — fuzzy name of one of
-                      the 18 beta Coconut cards (e.g. "Ariel", "Mickey
+                      the beta Coconut cards (e.g. "Ariel", "Mickey
                       Mouse", "snow white"). Ignored for every other format.
         include_preview: If True and format is "core" or "infinity", also
                          admit cards from announced sets that aren't legal
@@ -1652,7 +1667,7 @@ def build_deck(
 
     if fmt == "coconut" and not coconut_card:
         # Listing mode: ink_colors is optional here (unlike every other
-        # path below) — show the full 18-card menu, or just the cards for
+        # path below) — show the full menu, or just the cards for
         # the given ink(s) if any were passed, so the caller can pick one
         # before calling again with coconut_card to actually build.
         if unknown:
@@ -1670,7 +1685,7 @@ def build_deck(
     if unknown:
         return f'Unknown ink color(s): {", ".join(unknown)}. Valid: {", ".join(sorted(valid_inks.values()))}.'
 
-    max_colors = 6 if fmt == "infinity" else (3 if fmt == "coconut" else 2)
+    max_colors = 3 if fmt == "coconut" else 2
     if len(raw_colors) > max_colors:
         return (
             f'{DUELS_FORMAT_LABELS.get(fmt, fmt)} allows at most {max_colors} '
@@ -1682,7 +1697,7 @@ def build_deck(
     fmt_label = DUELS_FORMAT_LABELS.get(fmt, fmt.capitalize() if fmt in ("poorcana", "coconut") else fmt)
 
     coconut: dict | None = None
-    coconut_associated_name = ""
+    coconut_caps: dict[str, int] = {}
     if fmt == "coconut":
         # coconut_card is guaranteed non-empty here — the no-coconut_card
         # case already returned the card menu above.
@@ -1693,17 +1708,17 @@ def build_deck(
         coconut = resolve_coconut_card(coconut_card, coconut_pool)
         if coconut is None:
             return (
-                f'Could not match "{coconut_card}" to one of the 18 beta Format Coconut '
-                'cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
+                f'Could not match "{coconut_card}" to any of the {len(coconut_pool)} beta '
+                'Format Coconut cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
             )
-        coconut_color = coconut.get("color", "")
-        if coconut_color.lower() not in raw_colors:
-            subtitle = (coconut.get("subtitle") or "").strip('"')
+        coconut_inks = _card_colors(coconut)
+        if any(ink.lower() not in raw_colors for ink in coconut_inks):
+            needed = " and ".join(coconut_inks)
             return (
-                f'"{coconut.get("name")} - {subtitle}" is {coconut_color} — ink_colors must '
-                f'include {coconut_color} (one of your chosen colors has to match the Coconut\'s ink).'
+                f'"{_coconut_display_name(coconut)}" is {"/".join(coconut_inks)} — ink_colors '
+                f'must include {needed} (your chosen colors have to cover the Coconut\'s ink).'
             )
-        coconut_associated_name = coconut.get("associatedCardName", "")
+        coconut_caps = coconut_copy_caps(coconut)
 
     if mode == "collection" and not collection_csv:
         return 'mode="collection" requires collection_csv (absolute path to your enriched collection CSV).'
@@ -1806,11 +1821,14 @@ def build_deck(
         owned_note = " from your collection" if mode == "collection" else ""
         return f"No {colors_display} cards are legal in {fmt_label}{owned_note}."
 
+    caps_by_key = {name_key(n): cap for n, cap in coconut_caps.items()}
+
     def _max_copies(card: dict) -> int:
-        # Coconut is singleton except the Coconut's own associated character,
-        # which may run up to 4 — this replaces the normal "always up to 4"
-        # rule entirely rather than adding to it.
-        cap = 1 if (fmt == "coconut" and card.get("fullName") != coconut_associated_name) else 4
+        # Coconut is singleton except the cards its Coconut names — this
+        # replaces the normal "up to 4" rule rather than adding to it.
+        cap = printed_copy_limit(card)
+        if fmt == "coconut":
+            cap = min(cap, caps_by_key.get(name_key(card.get("fullName") or ""), 1))
         if mode == "collection":
             cap = min(cap, owned_counts.get(card_key(card_full_name(card)), 0))
         return cap
@@ -1828,7 +1846,10 @@ def build_deck(
         synergy_bonus=synergy_bonus, synergy_info=synergy_info,
     )
     if coconut is not None:
-        picks = ensure_coconut_associated_card(picks, pool, coconut_associated_name, max_copies_fn)
+        for name in coconut_caps:
+            picks = ensure_coconut_associated_card(
+                picks, pool, name, max_copies_fn, protected=coconut_caps,
+            )
     total_cards = sum(qty for _, qty in picks)
 
     if not picks:
@@ -1839,15 +1860,14 @@ def build_deck(
     lines = [f"**Built deck** — {colors_display} · {fmt_label} · {mode} mode\n"]
 
     if coconut is not None:
-        subtitle = (coconut.get("subtitle") or "").strip('"')
-        lines.append(f"### Coconut: {coconut.get('name')} - {subtitle} ({coconut.get('color')})")
+        lines.append(f"### Coconut: {_coconut_display_name(coconut)} ({coconut.get('color')})")
         for ability in coconut.get("abilities", []):
-            effect = ability.get("effect", "")
-            if effect and "up to 4 copies" not in effect:
+            effect = strip_associated_copy_rule(ability.get("effect", ""), coconut)
+            if effect:
                 lines.append(f"- {effect}")
         lines.append(
-            f"- Up to 4 copies of **{coconut_associated_name}** allowed; "
-            "every other card in this deck is singleton (1 copy max)."
+            "- " + "; ".join(f"Up to {cap} copies of **{n}** allowed" for n, cap in coconut_caps.items())
+            + "; every other card in this deck is singleton (1 copy max)."
         )
         lines.append(
             "- Format Coconut plays to 25 lore (not 20) and is designed for 3-4 players. "
@@ -1932,11 +1952,11 @@ def build_deck(
     if fmt == "coconut":
         over_singleton = [
             card.get("fullName", "") for card, qty in sorted_picks
-            if card.get("fullName") != coconut_associated_name and qty > 1
+            if qty > caps_by_key.get(name_key(card.get("fullName") or ""), 1)
         ]
         lines.append(
             f"- {'OK' if not over_singleton else 'OVER'}: singleton respected "
-            f"(only {coconut_associated_name} may exceed 1 copy)"
+            f"(only {' and '.join(coconut_caps)} may exceed 1 copy)"
         )
     lines.append("")
 
@@ -1947,8 +1967,9 @@ def build_deck(
         else:
             lines.append(
                 f"Built {total_cards}/60 cards — no more legal, owned {colors_display} cards "
-                f"available for {fmt_label}. Buy more copies of cards above, or other legal "
-                "cards, to reach 60."
+                f"available for {fmt_label}. Buy "
+                + ("other legal cards" if fmt == "coconut" else "more copies of cards above, or other legal cards,")
+                + " to reach 60."
             )
         lines.append("")
 
@@ -2140,7 +2161,7 @@ def build_sealed_deck(pool: str, ink_colors: str = "", set_name: str = "Hyperia 
 
     if total < SEALED_DECK_SIZE:
         lines.append(
-            f"**SHORT: only {total} cards available — the pool is under {SEALED_DECK_SIZE}. "
+            f"**SHORT: only {total} playable cards in the recognized pool, under {SEALED_DECK_SIZE}. "
             "Check the ambiguous/unrecognized lines below.**\n"
         )
 
@@ -2223,7 +2244,7 @@ def _duels_lookup_card(lj_card: dict) -> dict | None:
 
 
 @mcp.tool()
-def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
+def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player: str = "") -> str:
     """
     Review a finished (or conceded) duels.ink game from its pasted game log:
     what happened turn by turn, why the game was won or lost, and concrete
@@ -2232,11 +2253,16 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     How the player gets the log: in duels.ink, open the in-game log panel and
     copy all of it. Paste it as `log` exactly as copied. It works with one
     event per line or with everything run together on one line (some copies
-    lose the line breaks). "You" in the log is the player asking.
+    lose the line breaks). "You" in the log is the player asking. Some logs
+    name both players instead ("Player 1"/"Player 2", or their usernames).
+    Then pass `player`; without it the tool doesn't guess, it returns a
+    question naming both players. **Ask the user which one they were.**
 
     What it does: replays the log to track lore, ink, your hand (you see your
-    own draws), both boards and every banish with its cause. It undoes any
-    "free undo" steps first. Reports:
+    own draws), both boards and every banish with its cause. It rolls back
+    undone actions first, including undone quests that show up only as lore
+    jumping back. If parts of the log can't be understood, the report starts
+    with a warning; pass it on. Reports:
       - result, turns, on the play/draw, mulligans;
       - a per-turn table of your ink, plays (ink paid vs. available), songs,
         quests and the lore race;
@@ -2250,21 +2276,26 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     Deck-specific tips need the player's deck. Pass it as `deck_list`
     ("4x Card Name" per line, the duels.ink import format) or `deck_path` (a
     file containing such a list, e.g. a deck .md with a duels.ink import
-    block; the last such block is used). **If neither is given and you don't
+    block; the first current import block is used). **If neither is given and you don't
     already know which deck the player was on, ask them which deck they
     played before (or after) calling this**, since the deck comparison flags
     inked low-count payoffs, key 3–4-ofs never seen, and log cards that
     aren't in the list.
 
-    Limits: the opponent's hand is hidden. Activated-ability costs and ink-
-    drop payments aren't itemised in duels.ink logs, so ink math counts card
-    costs paid. Tips are heuristics. Present them as things to check, not
+    Limits: the opponent's hand is usually hidden; when the log does show their
+    opening hand and draws, those cards count as seen. Activated-ability costs
+    and ink-drop payments aren't itemised in duels.ink logs, so ink math counts
+    card costs paid. Tips are heuristics. Present them as things to check, not
     verdicts.
 
     Args:
         log: The full duels.ink game log text.
         deck_list: Optional deck list the player used ("4x Card Name" per line).
         deck_path: Optional path to a file containing the deck list.
+        player: Which side the user was, only for logs that name both players:
+                "1", "2" or the name. "1" and "2" mean Player 1 and Player 2;
+                with usernames, "1" is whoever took the first turn. Ignored
+                when the log says "You".
     """
     from .gamelog import analyze_game_log as _analyze_log, format_game_review, read_deck_file
     deck_text = deck_list
@@ -2274,7 +2305,7 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
         except OSError as e:
             return f"Couldn't read deck_path: {e}"
     try:
-        result = _analyze_log(log, deck_text)
+        result = _analyze_log(log, deck_text, player=player)
     except Exception as e:
         return f"Failed to analyze the log: {e}"
     return format_game_review(result)

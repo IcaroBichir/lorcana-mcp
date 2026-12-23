@@ -557,44 +557,48 @@ def build_lj_lookup(cards: list[dict]) -> dict:
 
 
 def fetch_format_coconut_cards() -> list[dict]:
-    """Fetch the 18 beta Format Coconut cards from LorcanaJSON (cached 24h).
+    """Fetch the Format Coconut cards from LorcanaJSON (cached 24h).
 
-    Beta data (open beta since 2026-07-28, see the project CLAUDE.md's
-    "Format Coconut" section) — Ravensburger can add, remove, or reword
-    these at any time, and this whole endpoint could disappear if the beta
-    ends. Each entry exposes `name`, `subtitle`, `color`, `abilities` (with
-    per-ability `effect` text), and `associatedCardName` — the real,
-    already-printed character card this Coconut lets a deck run up to 4
-    copies of (every other card in a Coconut deck is capped at 1, per the
-    format's singleton rule).
+    Format Coconut is in open beta, so Ravensburger can add, remove or reword
+    these at any time, and the endpoint could disappear. Each entry has
+    `name`, `subtitle`, `color` ("Amber-Emerald" for a dual-ink card),
+    `abilities` (with per-ability `effect` text) and `associatedCardName`,
+    the printed card the deck may run up to 4 copies of (every other card in
+    a Coconut deck is capped at 1). Soft hyphens are removed from the names.
     """
-    cached = _cache.get("format_coconut_cards")
-    if cached is not None:
-        return cached
-    data = json.loads(_fetch("https://lorcanajson.org/files/current/en/formatCoconutCards.json"))
-    cards = data["cards"]
-    _cache.set("format_coconut_cards", cards)
-    return cards
+    cards = _cache.get("format_coconut_cards")
+    if cards is None:
+        data = json.loads(_fetch("https://lorcanajson.org/files/current/en/formatCoconutCards.json"))
+        cards = data["cards"]
+        _cache.set("format_coconut_cards", cards)
+    return [_clean_coconut_names(c) for c in cards]
+
+
+def _clean_coconut_names(card: dict) -> dict:
+    """LorcanaJSON puts soft hyphens in long names ("Poca\xadhontas")."""
+    cleaned = dict(card)
+    for field in ("name", "subtitle", "fullName", "associatedCardName"):
+        if cleaned.get(field):
+            cleaned[field] = cleaned[field].replace("\u00ad", "")
+    return cleaned
 
 
 def resolve_coconut_card(query: str, coconut_cards: list[dict]) -> dict | None:
-    """Fuzzy-match a query against the 18 beta Format Coconut cards by name/subtitle.
+    """Fuzzy-match a query against the Format Coconut cards by name/subtitle.
 
-    Only 18 cards exist in the beta pool, each with a distinct first `name`,
-    so a simple token-overlap score is enough here — no need for the
-    typo-tolerant substring machinery `score_candidates` uses for the much
+    The pool is small, so a token-overlap score is enough here — no need for
+    the typo-tolerant substring machinery `score_candidates` uses for the much
     larger main card pool. Returns the best-scoring card, or None if the
-    query shares no tokens with any Coconut card's name/subtitle.
+    query shares no tokens with any Coconut card's name/subtitle ("the"
+    doesn't count).
     """
-    query_tokens = set(_tokenize(query))
+    query_tokens = set(name_key(query).split()) - {"the"}
     if not query_tokens:
         return None
     best = None
     best_score = 0.0
     for c in coconut_cards:
-        card_tokens = set(_tokenize(c.get("name", ""))) | set(_tokenize(c.get("subtitle", "")))
-        if not card_tokens:
-            continue
+        card_tokens = set(name_key(f"{c.get('name', '')} {c.get('subtitle', '')}").split()) - {"the"}
         overlap = query_tokens & card_tokens
         if not overlap:
             continue

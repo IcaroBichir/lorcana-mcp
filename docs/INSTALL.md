@@ -198,10 +198,9 @@ In `settings.json` (**Zed → Settings**, or `~/.config/zed/settings.json`):
 {
   "context_servers": {
     "lorcana": {
-      "command": {
-        "path": "uvx",
-        "args": ["lorcana-mcp", "serve"]
-      }
+      "command": "uvx",
+      "args": ["lorcana-mcp", "serve"],
+      "env": {}
     }
   }
 }

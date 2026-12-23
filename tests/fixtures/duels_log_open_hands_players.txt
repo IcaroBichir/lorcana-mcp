@@ -1,0 +1,208 @@
+Player 1's starting hand: Mickey Mouse - Expedition Leader, Stitch - Protector of Frogs, Mickey Mouse - Expedition Leader, Lilo & Stitch - Fun-Loving Friends, Lilo - Patient Weaver, Grandmother Willow - Ancient Advisor, Berlioz - Tiny Rascal
+Player 2's starting hand: Ariel - Ethereal Voice, Ursula - Vanessa, Meilin Lee - Losing Control, Akood et Emuti, He Hurled His Thunderbolt, He Hurled His Thunderbolt, Lilo & Stitch - Fun-Loving Friends
+Player 1 mulliganed 1 card: Mickey Mouse - Expedition Leader. Drew: Toulouse - Rough and Tumble
+Player 2 mulliganed 3 cards: He Hurled His Thunderbolt, He Hurled His Thunderbolt, Meilin Lee - Losing Control. Drew: Angel - Experiment 624, World's Greatest Criminal Mind, Angel - Experiment 624
+Game started!
+
+--- Turn 1 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Player 1 added Mickey Mouse - Expedition Leader to ink
+Player 1 played Stitch - Protector of Frogs (cost 1)
+Player 1 ended Player 1's turn
+
+--- Turn 2 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew Lilo & Stitch - Fun-Loving Friends
+Player 2 added World's Greatest Criminal Mind to ink
+Player 2 ended Player 2's turn
+
+--- Turn 3 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 1 drew Lilo - Snow Artist
+Player 1 added Toulouse - Rough and Tumble to ink
+Player 1 played Grandmother Willow - Ancient Advisor (cost 2)
+Grandmother Willow - Ancient Advisor's SMOOTH THE WAY You pay 1 less for the next character this turn
+Player 1 played Lilo - Snow Artist (cost 1 → 0, SMOOTH THE WAY)
+Player 1 quested with Stitch - Protector of Frogs (+1 [LORE], 0 -> 1)
+Player 1 ended Player 1's turn
+
+--- Turn 4 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew World's Greatest Criminal Mind
+Player 2 added World's Greatest Criminal Mind to ink
+Player 2 played Ursula - Vanessa (cost 2)
+Player 2 ended Player 2's turn
+
+--- Turn 5 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Grandmother Willow - Ancient Advisor's SMOOTH THE WAY You pay 1 less for the next character this turn
+Draw step
+Player 1 drew Lilo & Stitch - Fun-Loving Friends
+Player 1 shifted Lilo & Stitch - Fun-Loving Friends onto Lilo - Snow Artist (Shift 3 → 2)
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 1 -> 4)
+Player 1 chose Stitch - Protector of Frogs (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Stitch - Protector of Frogs
+Player 1 quested with Stitch - Protector of Frogs (+1 [LORE], 4 -> 5)
+Player 1 added Lilo - Patient Weaver to ink
+Player 1 played Berlioz - Tiny Rascal (cost 1)
+Player 1 chose Ursula - Vanessa (SHARP LITTLE CLAWS)
+Berlioz - Tiny Rascal's SHARP LITTLE CLAWS deals 1 damage
+Berlioz - Tiny Rascal dealt 1 damage to Ursula - Vanessa
+Player 1 ended Player 1's turn
+
+--- Turn 6 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew Lilo - Snow Artist
+Player 2 sang Akood et Emuti with Ursula - Vanessa
+Akood et Emuti's AKOOD ET EMUTI You pay 2 less for the next character this turn
+Akood et Emuti's AKOOD ET EMUTI draws a card
+Player 2 drew He Hurled His Thunderbolt
+Player 2 played Angel - Experiment 624 (cost 4 → 2, AKOOD ET EMUTI)
+Player 2 added Ariel - Ethereal Voice to ink
+Player 2 played Lilo - Snow Artist (cost 1)
+Player 2 chose Lilo & Stitch - Fun-Loving Friends (GOOD AIM)
+Player 2 discarded Lilo & Stitch - Fun-Loving Friends
+Player 2 activated GOOD AIM on Angel - Experiment 624
+Player 2 chose Grandmother Willow - Ancient Advisor (GOOD AIM)
+Angel - Experiment 624's GOOD AIM deals 2 damage
+Angel - Experiment 624 dealt 2 damage to Grandmother Willow - Ancient Advisor
+Grandmother Willow - Ancient Advisor was banished
+Player 2 ended Player 2's turn
+
+--- Turn 7 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 1 drew Stitch - Alien Dancer
+Player 1 added Stitch - Alien Dancer to ink
+Player 1 shifted Lilo & Stitch - Fun-Loving Friends onto Stitch - Protector of Frogs (Shift 3)
+Player 1 quested with Berlioz - Tiny Rascal (+1 [LORE], 5 -> 6)
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 6 -> 9)
+Player 1 chose Berlioz - Tiny Rascal (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Berlioz - Tiny Rascal
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 5 -> 8)
+Player 1 chose Berlioz - Tiny Rascal (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Berlioz - Tiny Rascal
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 8 -> 11)
+Player 1 chose Berlioz - Tiny Rascal (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Berlioz - Tiny Rascal
+Player 1 challenged Ursula - Vanessa with Berlioz - Tiny Rascal
+Player 1 challenged Ursula - Vanessa with Berlioz - Tiny Rascal | 6 [STRENGTH] dealt 6 dmg to Ursula - Vanessa (7/4 [WILLPOWER] - banished!), took 1 dmg (1/1 [WILLPOWER] - banished!)
+Berlioz - Tiny Rascal was banished
+Ursula - Vanessa was banished
+Player 1 ended Player 1's turn
+
+--- Turn 8 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew Ursula - Vanessa
+Player 2 shifted Lilo & Stitch - Fun-Loving Friends onto Lilo - Snow Artist (Shift 3)
+Player 2 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 0 -> 3)
+Player 2 chose Angel - Experiment 624 (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Angel - Experiment 624
+Player 2 challenged Lilo & Stitch - Fun-Loving Friends with Angel - Experiment 624
+Player 2 challenged Lilo & Stitch - Fun-Loving Friends with Angel - Experiment 624 | 6 [STRENGTH] dealt 5 dmg (6-1 Resist) to Lilo & Stitch - Fun-Loving Friends (5/5 [WILLPOWER] - banished!), took 3 dmg (3/3 [WILLPOWER] - banished!)
+Angel - Experiment 624 was banished
+Lilo & Stitch - Fun-Loving Friends was banished (put into the discard from under it: Stitch - Protector of Frogs)
+Player 2 added Ursula - Vanessa to ink
+Player 2 ended Player 2's turn
+
+--- Turn 9 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 1 drew Mike Wazowski - Heroic Climber
+Player 1 played Mike Wazowski - Heroic Climber (cost 2)
+Player 1 revealed Lilo & Stitch - Fun-Loving Friends(FIND A FRIEND) - left on top of deck
+Player 2 revealed Chief Powhatan - Protective Leader(FIND A FRIEND) - left on top of deck
+Player 1 chose: Put in Hand (FIND A FRIEND)
+Player 1 revealed Lilo & Stitch - Fun-Loving Friends(FIND A FRIEND) - put into hand
+Player 2 chose: Put in Hand (FIND A FRIEND)
+Player 2 revealed Chief Powhatan - Protective Leader(FIND A FRIEND) - put into hand
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 11 -> 14)
+Player 1 chose Mike Wazowski - Heroic Climber (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Mike Wazowski - Heroic Climber
+Player 1 ended Player 1's turn
+
+--- Turn 10 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew Angel - Experiment 624
+Player 2 played Angel - Experiment 624 (cost 4)
+Player 2 chose Chief Powhatan - Protective Leader (GOOD AIM)
+Player 2 discarded Chief Powhatan - Protective Leader
+Player 2 activated GOOD AIM on Angel - Experiment 624
+Player 2 chose Lilo & Stitch - Fun-Loving Friends (GOOD AIM)
+Angel - Experiment 624's GOOD AIM deals 2 damage
+Angel - Experiment 624 dealt 1 damage to Lilo & Stitch - Fun-Loving Friends
+Player 2 sang He Hurled His Thunderbolt with Lilo & Stitch - Fun-Loving Friends
+Player 2 chose Mike Wazowski - Heroic Climber (HE HURLED HIS THUNDERBOLT)
+He Hurled His Thunderbolt's HE HURLED HIS THUNDERBOLT deals 4 damage
+He Hurled His Thunderbolt dealt 4 damage to Mike Wazowski - Heroic Climber
+Mike Wazowski - Heroic Climber was banished
+Player 2 ended Player 2's turn
+
+--- Turn 11 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 1 drew Lilo - Snow Artist
+Player 1 played Lilo - Snow Artist (cost 1)
+Player 1 shifted Lilo & Stitch - Fun-Loving Friends onto Lilo - Snow Artist (Shift 3)
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 14 -> 17)
+Player 1 chose Lilo & Stitch - Fun-Loving Friends (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Lilo & Stitch - Fun-Loving Friends
+Player 1 ended Player 1's turn
+
+--- Turn 12 ---
+Player 2's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 2 drew Stitch - Protector of Frogs
+Player 2 played Angel - Experiment 624 (cost 4)
+Player 2 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 3 -> 6)
+Player 2 chose Angel - Experiment 624 (Support)
+Lilo & Stitch - Fun-Loving Friends's Support gave +3 [STRENGTH] to Angel - Experiment 624
+Player 2 chose Stitch - Protector of Frogs (GOOD AIM)
+Player 2 discarded Stitch - Protector of Frogs
+Player 2 activated GOOD AIM on Angel - Experiment 624
+Player 2 chose Lilo & Stitch - Fun-Loving Friends (GOOD AIM)
+Angel - Experiment 624's GOOD AIM deals 2 damage
+Angel - Experiment 624 dealt 1 damage to Lilo & Stitch - Fun-Loving Friends
+Player 2 challenged Lilo & Stitch - Fun-Loving Friends with Angel - Experiment 624
+Player 2 challenged Lilo & Stitch - Fun-Loving Friends with Angel - Experiment 624 | 6 [STRENGTH] dealt 5 dmg (6-1 Resist) to Lilo & Stitch - Fun-Loving Friends (6/5 [WILLPOWER] - banished!), took 1 dmg (3-2 Resist) (1/3 [WILLPOWER])
+Lilo & Stitch - Fun-Loving Friends was banished (put into the discard from under it: Lilo - Snow Artist)
+Player 2 ended Player 2's turn
+
+--- Turn 13 ---
+Player 1's turn begins
+Ready step: cards readied
+Set step
+Draw step
+Player 1 drew Lilo & Stitch - Fun-Loving Friends
+Player 1 quested with Lilo & Stitch - Fun-Loving Friends (+3 [LORE], 17 -> 20)
+Player 1 won with 20 [LORE]!

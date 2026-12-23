@@ -2,9 +2,10 @@
 (pure logic, no network) — plus the build_sealed_deck tool wiring."""
 from __future__ import annotations
 
+import random
 from unittest.mock import patch
 
-from lorcana_mcp.sealed import build_sealed_deck, rank_ink_pairs, resolve_pool
+from lorcana_mcp.sealed import INK_COLORS, build_sealed_deck, rank_ink_pairs, resolve_pool
 from lorcana_mcp.deckbuilder import score_card
 
 
@@ -178,3 +179,44 @@ def test_pool_lines_the_parser_could_misread():
     # "(133)" is a collector number, "(2)" a quantity, and sideboard cards were opened too.
     assert {c["fullName"]: q for c, q in pool["pool"]} == {"99 Puppies": 1, "Break": 3, "Smash": 2}
     assert pool["unresolved"] == [("Card 46", 1)]
+
+
+# ── Backfill reaches 40 ──────────────────────────────────────────────────────
+
+def _fake(name, cost, inks, ctype="Character"):
+    return {
+        "fullName": name, "name": name, "type": ctype, "cost": cost, "colors": inks,
+        "color": "-".join(inks), "inkwell": True, "strength": 2, "willpower": 2,
+        "lore": 1, "abilities": [], "subtypes": [],
+    }
+
+
+def test_partially_taken_cards_are_topped_up_to_40():
+    pool = [
+        (_fake("Card A", 2, ["Amber"]), 10), (_fake("Card B", 2, ["Amber"]), 10),
+        (_fake("Card C", 3, ["Steel"]), 10), (_fake("Card D", 5, ["Steel"]), 10),
+    ]
+    result = build_sealed_deck(pool)
+    assert result["total"] == 40
+    assert result["sideboard"] == []
+
+
+def test_random_pools_reach_40_or_use_every_card():
+    rng = random.Random(0)
+    for _ in range(300):
+        cards = []
+        for i in range(rng.randint(2, 30)):
+            inks = rng.sample(INK_COLORS, 2 if rng.random() < 0.1 else 1)
+            ctype = rng.choice(["Character", "Character", "Action", "Item", "Location"])
+            cards.append((_fake(f"Card {i}", rng.randint(1, 8), inks, ctype), rng.randint(1, 8)))
+        owned = sum(q for _, q in cards)
+        forced = rng.sample(INK_COLORS, 2) if rng.random() < 0.3 else None
+        result = build_sealed_deck(cards, forced)
+        assert result["total"] == min(40, owned)
+
+
+def test_dual_ink_cards_needing_two_new_inks_are_splashed():
+    pool = [(_fake("Mono", 2, ["Amber"]), 20), (_fake("Dual", 3, ["Ruby", "Sapphire"]), 20)]
+    result = build_sealed_deck(pool, ["Amber", "Steel"])
+    assert result["total"] == 40
+    assert sorted(result["splashes"]) == ["Ruby", "Sapphire"]

@@ -6,9 +6,9 @@ This directory builds `lorcana-mcp.mcpb` — a single-file [MCP Bundle](https://
 
 | File | Purpose |
 |---|---|
-| `manifest.json` | MCP Bundle manifest (spec v0.4). Declares the 11 tools, runtime, and how to launch. |
+| `manifest.json` | MCP Bundle manifest (spec v0.4). Declares the tools, runtime, and how to launch. |
 | `pyproject.toml` | Dependency spec — pins `lorcana-mcp==<version>`. Bump with the package version. |
-| `server/main.py` | One-line launcher: imports `lorcana_mcp.server.mcp` and runs it. |
+| `server/main.py` | One-line launcher: imports `lorcana_mcp.server.main` and runs it. |
 | `.mcpbignore` | Files excluded from the packed bundle. |
 
 The bundle is a **thin launcher**, not a copy of the source. Claude Desktop's bundled `uv` reads `pyproject.toml`, installs `lorcana-mcp` from PyPI into an isolated environment on first launch, then runs `server/main.py` — so the bundle always executes the same code as `pip install lorcana-mcp`.
