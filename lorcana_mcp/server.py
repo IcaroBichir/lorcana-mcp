@@ -1421,7 +1421,7 @@ def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None
     """
     scope = ""
     if filter_colors:
-        coconut_cards = [c for c in coconut_cards if c.get("color") in filter_colors]
+        coconut_cards = [c for c in coconut_cards if filter_colors & set(_card_colors(c))]
         scope = f"{'/'.join(sorted(filter_colors))} "
     lines = [
         f'**Format Coconut** needs a `coconut_card` — pick one of the {len(coconut_cards)} '
@@ -1480,8 +1480,8 @@ def build_deck(
     format="coconut" builds for Format Coconut (Ravensburger's multiplayer
     singleton beta, open since 2026-07-28 — rules/card pool may still
     change; see the project CLAUDE.md's "Format Coconut" section). It needs
-    coconut_card, allows up to 3 ink colors (one must match the Coconut's
-    own ink), has no rotation, and every released card is legal except the
+    coconut_card, allows up to 3 ink colors (they must include the Coconut's
+    own ink, or both inks for a dual-ink Coconut), has no rotation, and every released card is legal except the
     Coconut beta ban list (currently Bend to My Will, banned 2026-11-03), and every card in the build is capped at 1
     copy except the Coconut's associated real character, which may run up
     to 4 — this replaces the usual max-4-of-anything rule entirely. Call
@@ -1492,7 +1492,7 @@ def build_deck(
         ink_colors: Comma-separated ink color(s), e.g. "Amber,Sapphire".
                     1-2 colors for core/core_zh/core_ja/poorcana/infinity,
                     1-3 for coconut (must include the Coconut
-                    card's own ink — see coconut_card). May be omitted
+                    card's own ink or inks — see coconut_card). May be omitted
                     entirely when format="coconut" and coconut_card is also
                     omitted — that combination just lists the 18 beta
                     Coconut cards (filtered to the given ink(s), if any) and
@@ -1587,12 +1587,12 @@ def build_deck(
                 f'Could not match "{coconut_card}" to one of the 18 beta Format Coconut '
                 'cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
             )
-        coconut_color = coconut.get("color", "")
-        if coconut_color.lower() not in raw_colors:
-            subtitle = (coconut.get("subtitle") or "").strip('"')
+        coconut_inks = _card_colors(coconut)
+        if any(ink.lower() not in raw_colors for ink in coconut_inks):
+            needed = " and ".join(coconut_inks)
             return (
-                f'"{coconut.get("name")} - {subtitle}" is {coconut_color} — ink_colors must '
-                f'include {coconut_color} (one of your chosen colors has to match the Coconut\'s ink).'
+                f'"{_coconut_display_name(coconut)}" is {"/".join(coconut_inks)} — ink_colors '
+                f'must include {needed} (your chosen colors have to cover the Coconut\'s ink).'
             )
         coconut_associated_name = coconut.get("associatedCardName", "")
 

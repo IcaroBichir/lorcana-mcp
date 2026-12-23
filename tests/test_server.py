@@ -978,3 +978,25 @@ class TestBuildDeckCoconutBuild:
             result = build_deck("Steel", format="coconut", coconut_card="Scar", mode="ideal")
         mock_duels.assert_not_called()  # coconut needs no legality lookup at all
         assert "Decklist (60 cards)" in result
+
+
+class TestBuildDeckDualInkCoconut:
+    _POOL = [_coconut_card("Duo", "Friends", "Amber-Emerald", "Amber Character 1-0")]
+
+    def test_needs_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="Duo")
+        assert "must include Amber and Emerald" in result
+
+    def test_builds_with_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber,Emerald", format="coconut", coconut_card="Duo", mode="ideal")
+        assert "Coconut: Duo - Friends" in result
+
+    def test_menu_filtered_by_either_ink_includes_it(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            assert "Duo - Friends" in build_deck("Emerald", format="coconut")
