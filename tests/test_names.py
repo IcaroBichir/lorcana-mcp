@@ -1,6 +1,6 @@
 import pytest
 
-from lorcana_mcp.names import name_key, strip_promo_suffix
+from lorcana_mcp.names import name_key, split_compound_name, strip_promo_suffix
 
 
 @pytest.mark.parametrize("a, b", [
@@ -28,3 +28,11 @@ def test_empty():
 def test_strip_promo_suffix():
     assert strip_promo_suffix("Woody - Jungle Guide (Store Championship Participant)") == "Woody - Jungle Guide"
     assert strip_promo_suffix("Dragon Fire") == "Dragon Fire"
+
+
+@pytest.mark.parametrize("name, parts", [
+    ("Lilo & Stitch", ["Lilo", "Stitch"]), ("Chip 'n' Dale", ["Chip", "Dale"]),
+    ("Dr. Facilier", ["Dr. Facilier"]), ("Stitch", ["Stitch"]),
+])
+def test_split_compound_name(name, parts):
+    assert split_compound_name(name) == parts

@@ -109,6 +109,13 @@ Hypergeometric, computed exactly. With N cards in the deck, K of them wanted:
    so it holds whatever wanted cards are still unseen. Each turn draw comes
    from it.
 
+## Characters with two names
+
+A character name also counts cards that share the name line with another one:
+"Stitch" counts Lilo & Stitch, and "Dale" counts Chip 'n' Dale (Comprehensive
+Rules 5.2.6.1 to 5.2.6.3). "Lilo & Stitch" counts only that card. A card is
+counted once however many of its names you list.
+
 ## Limits
 
 - Only the normal draw of each turn is counted. Card-draw effects, searching

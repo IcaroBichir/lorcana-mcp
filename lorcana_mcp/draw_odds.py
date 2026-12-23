@@ -18,8 +18,9 @@ import re
 from fractions import Fraction
 from math import comb
 
-from .api import card_full_name, card_key, match_card
+from .api import card_full_name, card_key, fetch_lorcana_json, match_card
 from .deck import analyze_deck, read_deck_file
+from .names import split_compound_name
 
 OPENING_HAND = 7
 TABLE_TURNS = 8
@@ -81,16 +82,31 @@ def odds_table(deck_size: int, columns: list[int], min_copies: int,
 
 # ── Finding the wanted cards in a deck ──────────────────────────────────────────
 
-def _character_key(full_name: str) -> str:
-    """Key of the name without the subtitle: "Stitch - Rock Star" -> "stitch"."""
+def _character_names(card: dict) -> set[str]:
+    """Keys of the names a card answers to, without the subtitle. A character
+    with several names has each of them plus the printed one (Comprehensive
+    Rules 5.2.6): "Lilo & Stitch" is also "Lilo" and "Stitch"."""
+    printed = card.get("name") or ""
+    names = [printed]
+    if card.get("type") == "Character":
+        parts = split_compound_name(printed)
+        if len(parts) > 1:
+            # "Hamish, Hubert & Harris" lists its first two with a comma.
+            names += [name for part in parts for name in part.split(", ")]
+    return {card_key(name) for name in names}
+
+
+def _deck_card_names(full_name: str) -> set[str]:
     card = match_card(full_name, strict=True).card
-    return card_key(card["name"]) if card else ""
+    return _character_names(card) if card else set()
 
 
 def _unknown_name(name: str) -> str | None:
     """A message if `name` isn't a card or character name, else None."""
     match = match_card(name)
     if match.kind in ("exact", "character"):
+        return None
+    if any(card_key(name) in _character_names(c) for c in fetch_lorcana_json()):
         return None
     close = [match.card] if match.card else match.suggestions
     hint = "; ".join(card_full_name(c) for c in close[:3])
@@ -104,7 +120,7 @@ def _named_cards(entries: list[dict], names: list[str]) -> tuple[list[dict], lis
     for name in names:
         key = card_key(name)
         hits = ([e for e in entries if card_key(e["name"]) == key]
-                or [e for e in entries if _character_key(e["name"]) == key])
+                or [e for e in entries if key in _deck_card_names(e["name"])])
         if not hits:
             error = _unknown_name(name)
             if error:

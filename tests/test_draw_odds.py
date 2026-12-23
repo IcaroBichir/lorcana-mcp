@@ -113,7 +113,8 @@ def _card(name, version, number, cost=2, kind="Character"):
 _CARDS = [
     _card("Stitch", "Rock Star", 1, cost=6), _card("Stitch", "Protector of Frogs", 2),
     _card("Lilo", "Snow Artist", 3), _card("Lilo & Stitch", "Fun-Loving Friends", 4),
-    _card("Elsa", "Spirit of Winter", 5), _card("Malicious, Mean, and Scary", None, 6, cost=1, kind="Action"),
+    _card("Elsa", "Spirit of Winter", 5), _card("Chip 'n' Dale", "Recovery Rangers", 7),
+    _card("Hamish, Hubert & Harris", "Sneaky Triplets", 8), _card("Malicious, Mean, and Scary", None, 6, cost=1, kind="Action"),
 ]
 
 _DECK = """4x Stitch - Rock Star
@@ -127,28 +128,48 @@ _DECK = """4x Stitch - Rock Star
 
 @pytest.fixture(autouse=True)
 def _cards():
-    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_CARDS):
+    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_CARDS), \
+            patch("lorcana_mcp.draw_odds.fetch_lorcana_json", return_value=_CARDS):
         yield
 
 
-def test_a_character_name_counts_every_version_but_not_the_shift_card():
+def test_a_character_name_counts_every_version():
     found = deck_copies(_DECK, ["stitch", "Lilo - Snow Artist"])
     assert found["deck_size"] == 60
     assert found["matched"] == [
         ("Stitch - Rock Star", 4, 6), ("Stitch - Protector of Frogs", 3, 2),
-        ("Lilo - Snow Artist", 2, 2),
+        ("Lilo & Stitch - Fun-Loving Friends", 4, 2), ("Lilo - Snow Artist", 2, 2),
     ]
     assert found["unrecognized"] == ["43x Not A Real Card"]
 
 
+def test_a_two_name_card_counts_once_for_both_of_its_names():
+    assert draw_odds_report(["Lilo", "Stitch"], _DECK)["copies"] == 13
+
+
+def test_the_printed_two_name_counts_only_that_card():
+    found = deck_copies(_DECK, ["Lilo & Stitch"])
+    assert found["matched"] == [("Lilo & Stitch - Fun-Loving Friends", 4, 2)]
+
+
+@pytest.mark.parametrize("name, card", [
+    ("Chip", "Chip 'n' Dale - Recovery Rangers"), ("Dale", "Chip 'n' Dale - Recovery Rangers"),
+    ("Hubert", "Hamish, Hubert & Harris - Sneaky Triplets"),
+])
+def test_other_multi_name_cards(name, card):
+    assert deck_copies(f"4x {card}\n56x Filler", [name])["matched"] == [(card, 4, 2)]
+    # Not in the deck is not the same as unknown.
+    assert deck_copies(_DECK, [name])["absent"] == [name]
+
+
 def test_a_card_named_twice_is_counted_once():
     report = draw_odds_report(["Stitch", "Stitch - Rock Star"], _DECK)
-    assert report["copies"] == 7
-    assert report["columns"] == [1, 2, 3, 4, 7]
+    assert report["copies"] == 11
+    assert report["columns"] == [1, 2, 3, 4, 11]
 
 
 def test_a_single_string_keeps_the_commas_in_a_name():
-    assert draw_odds_report("Malicious, Mean, and Scary; Lilo", _DECK)["copies"] == 6
+    assert draw_odds_report("Malicious, Mean, and Scary; Lilo", _DECK)["copies"] == 10
 
 
 def test_a_real_card_that_is_not_in_the_deck():
@@ -159,9 +180,12 @@ def test_a_real_card_that_is_not_in_the_deck():
 
 def test_max_cost_counts_only_the_cheap_versions():
     report = draw_odds_report(["Stitch", "Lilo"], _DECK, max_cost=2)
-    assert report["matched"] == [("Stitch - Protector of Frogs", 3, 2), ("Lilo - Snow Artist", 2, 2)]
+    assert report["matched"] == [
+        ("Stitch - Protector of Frogs", 3, 2), ("Lilo & Stitch - Fun-Loving Friends", 4, 2),
+        ("Lilo - Snow Artist", 2, 2),
+    ]
     assert report["too_expensive"] == [("Stitch - Rock Star", 4, 6)]
-    assert report["copies"] == 5 and report["absent"] == []
+    assert report["copies"] == 9 and report["absent"] == []
 
 
 def test_max_cost_alone_counts_every_character_up_to_it():
@@ -186,7 +210,7 @@ def test_reply_uses_a_short_label_for_many_cards():
 
     names = ["Stitch", "Lilo", "Elsa", "Malicious, Mean, and Scary"]
     reply = _call(cards=names, deck_list=_DECK)
-    assert "of any of the named cards (4 cards) in your opening hand." in reply
+    assert "of any of the named cards (5 cards) in your opening hand." in reply
 
     reply = _call(cards=["Stitch"], deck_list=_DECK, max_cost=2)
     assert "of Stitch costing 2 or less in your opening hand." in reply
@@ -231,10 +255,10 @@ def test_tool_reply_from_a_deck_file(tmp_path):
     before = path.read_bytes()
     reply = _call(cards=["Stitch"], deck_path=str(path), by_turn=2, mulligan=5)
     assert "Going first, assuming you put back every other card, up to 5:" in reply
-    assert "Copies counted: 7 in 60 cards." in reply
+    assert "Copies counted: 11 in 60 cards." in reply
     assert "- 4x Stitch - Rock Star (cost 6)" in reply
     assert "| Opening hand | 0 |" in reply and "| 8 | 7 |" in reply
-    assert "7 (yours)" in reply
+    assert "11 (yours)" in reply
     assert path.read_bytes() == before
 
 
