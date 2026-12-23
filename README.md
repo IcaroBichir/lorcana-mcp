@@ -51,7 +51,7 @@ That's it — Claude does the rest. Everything below is reference detail for whe
 
 ## Tools
 
-Fourteen tools are available in Claude once the server is running:
+These tools are available in Claude once the server is running:
 
 | Tool                  | What it does |
 |-----------------------|---|
