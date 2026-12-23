@@ -20,6 +20,7 @@
 - `analyze_deck` checks that every card is Core-legal today and names the ones that aren't. It shows "?" instead of "✓" on anything it can't confirm, and doesn't count unrecognized cards toward the 60.
 - Unknown lines are listed with suggestions, never swapped for a similar card.
 - More list styles work: `4× Card`, `Card x4`, `Card (4)`, set tags such as `[WHI] 133`, section headers, and `# notes`. Sideboard cards are left out, and the reply says how many.
+- Deck files are read the same way as pasted lists. `analyze_game_log` used to count a file's sideboard as main deck and drop lines it couldn't read.
 - Copy limits come from the card itself (The Glass Slipper 2, Dalmatian Puppy 99).
 - A card is legal if any printing with its name is. Promos no longer take another card's legality, and Illumineer's Quest co-op cards are never shown as legal.
 
