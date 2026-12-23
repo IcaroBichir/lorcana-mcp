@@ -30,7 +30,7 @@ from typing import Callable, Iterable
 from .api import (
     _card_colors, card_full_name, card_key, filter_by_format, is_banned, is_song, max_copies, singer_value,
 )
-from .names import name_key
+from .names import name_key, split_compound_name
 
 # ── Candidate pool ───────────────────────────────────────────────────────────
 
@@ -306,12 +306,11 @@ def _shift_target_names(card: dict) -> tuple[str, str, list[str]] | None:
     name = (card.get("name") or "").strip()
     if not name:
         return None
-    for sep in (" & ", " 'n' "):
-        if sep in name:
-            parts = [p.strip() for p in name.split(sep) if p.strip()]
-            relation = "all" if keyword == "duo shift" else "any"
-            return ("Character", relation, parts) if parts else None
-    return ("Character", "any", [name])
+    parts = split_compound_name(name)
+    if parts == [name]:
+        return ("Character", "any", parts)
+    relation = "all" if keyword == "duo shift" else "any"
+    return ("Character", relation, parts) if parts else None
 
 
 def compute_shift_synergy(pool: list[dict]) -> tuple[dict[str, float], list[dict]]:

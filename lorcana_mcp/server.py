@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
-from . import collection_diff, game_history, meta_ranking
+from . import collection_diff, draw_odds, game_history, meta_ranking
 from .api import (
     match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
     fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
@@ -25,6 +25,7 @@ from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .pricing import (
     load_price_book, outage_notes, price_notes, printing_lines,
 )
+
 from .deck import analyze_deck as _analyze_deck, what_am_i_missing as _what_am_i_missing
 from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
@@ -60,7 +61,11 @@ mcp = FastMCP(
         "Also available: a hand-maintained Core Constructed metagame snapshot (tier list "
         "plus recent tournament results) for players asking what's currently strong. "
         "After a game on duels.ink, analyze_game_log reviews a pasted game log and gives "
-        "tips; ask which deck the player was on if you don't know, and pass it along."
+        "tips; ask which deck the player was on if you don't know, and pass it along. "
+        "record_game writes that game up for a history file and summarize_history adds up "
+        "the record. rank_meta_decks finds the tournament decks closest to a collection, "
+        "compare_collections shows what changed between two exports, and draw_odds gives "
+        "the exact chance of drawing a card by a given turn."
     ),
 )
 
@@ -2250,7 +2255,7 @@ def get_meta(ink_colors: str = "", event: str = "") -> str:
 
 # Self-contained feature modules. Each has a register(mcp) that adds its tools
 # and never imports server.py. See docs/features/README.md.
-FEATURES: tuple = (collection_diff, meta_ranking, game_history)
+FEATURES: tuple = (collection_diff, meta_ranking, draw_odds, game_history)
 
 for _feature in FEATURES:
     _feature.register(mcp)

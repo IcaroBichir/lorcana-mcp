@@ -21,6 +21,16 @@ def strip_promo_suffix(name: str) -> str:
     return _SUFFIX_RE.sub("", name or "").strip()
 
 
+def split_compound_name(name: str) -> list[str]:
+    """The names joined in a two-name character: "Lilo & Stitch" -> ["Lilo",
+    "Stitch"], "Chip 'n' Dale" -> ["Chip", "Dale"]. Any other name comes back
+    alone."""
+    for sep in (" & ", " 'n' "):
+        if sep in name:
+            return [p.strip() for p in name.split(sep) if p.strip()]
+    return [name]
+
+
 def name_key(name: str) -> str:
     """Spelling-insensitive key for a card name.
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**New tools**
+- **`rank_meta_decks`:** "which tournament deck can I build, and what would it cost?" Ranks the bundled tournament lists by how few cards you still need, then by cost to finish. It leaves the decks you want to keep whole, can count cards a friend could lend you, groups near-identical lists, and gives a shopping list with exact TCGplayer printings for the closest deck. It ranks how buildable a deck is, not how good. See `docs/features/meta_ranking.md`.
+- **`compare_collections`:** what changed between two exports of your collection: new cards, more or fewer copies, cards gone, and swapped printings, with the most valuable new copies. Optionally shows which missing cards of your deck files the new export fills, and whether watchlist cards turned up. See `docs/features/compare_collections.md`.
+- **`draw_odds`:** the exact chance of drawing a card, or any of several interchangeable cards, by your turn N. Follows the official mulligan and the starting player's skipped first draw. `max_cost` counts only cheap cards, for Shift bases and turn-2 plays. See `docs/features/draw_odds.md`.
+- **`record_game` and `summarize_history`:** turn a duels.ink log into a ready-to-paste entry for a Markdown history file, then add those files up into a record per deck, opponent, turn order and bot level. They never write files. See `docs/features/game_history.md`.
+
 **Do this once after updating:** run `enrich_csv` on your collection again without `cache_path`. Files enriched by earlier versions mark some inkable cards as not inkable.
 
 **Card matching**
