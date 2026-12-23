@@ -628,6 +628,15 @@ def _cost_bracket(cost: int) -> str:
     return "7+"
 
 
+def printed_copy_limit(card: dict) -> int:
+    """Most copies of `card` the builder will use in a Constructed deck: 4, or
+    fewer when the card says so (`maxCopiesInDeck`, e.g. The Glass Slipper 2).
+    Cards allowing more, or with no limit (null), stay at 4 so one card
+    doesn't fill the deck."""
+    limit = card.get("maxCopiesInDeck")
+    return 4 if limit is None else min(4, limit)
+
+
 def allocate_deck(
     pool: list[dict],
     targets: dict[str, int] | None = None,
@@ -637,7 +646,7 @@ def allocate_deck(
     per_card_max: int = 4,
 ) -> list[tuple[dict, int]]:
     """Greedily fill each cost bucket toward its target with the highest-
-    scoring cards, respecting `max_copies_fn` (default: always up to 4) and
+    scoring cards, respecting `max_copies_fn` (default: `printed_copy_limit`) and
     soft type caps. A backfill pass (ignoring bucket targets and type caps,
     still respecting copy caps) then adds cards, or more copies of cards
     already picked, so a shortfall only happens when every card in the pool
@@ -668,7 +677,7 @@ def allocate_deck(
         targets = curve_targets()
     targets = dict(targets)
     total = sum(targets.values())
-    max_copies_fn = max_copies_fn or (lambda c: 4)
+    max_copies_fn = max_copies_fn or printed_copy_limit
     synergy_bonus = synergy_bonus or {}
 
     def _ranked_score(c: dict) -> float:

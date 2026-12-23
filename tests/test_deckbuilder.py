@@ -814,3 +814,10 @@ class TestCandidatePoolPrintings:
             cards, ["Amber"], "core", duels_lookup=lookup, rotation_safe_codes={"13"},
         )
         assert [c["setCode"] for c in pool] == ["13"]
+
+
+@pytest.mark.parametrize("limit, expected", [(2, 2), (99, 4), (None, 4)])
+def test_printed_copy_limit_is_respected_but_never_above_4(limit, expected):
+    card = _card("Limited Card", 2, "Item", ["Amber"])
+    card["maxCopiesInDeck"] = limit
+    assert [q for _, q in allocate_deck([card])] == [expected]

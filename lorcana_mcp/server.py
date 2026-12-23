@@ -23,7 +23,7 @@ from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
     resolve_theme, compute_theme_synergy, best_theme_ink_pair, is_theme_member, is_theme_payoff,
     compute_shift_synergy, compute_coconut_synergy, ensure_coconut_associated_card,
-    coconut_copy_caps, strip_associated_copy_rule,
+    coconut_copy_caps, strip_associated_copy_rule, printed_copy_limit,
 )
 from .sealed import (
     INK_COLORS as SEALED_INKS, SEALED_DECK_SIZE, resolve_pool as resolve_sealed_pool,
@@ -1717,8 +1717,10 @@ def build_deck(
 
     def _max_copies(card: dict) -> int:
         # Coconut is singleton except the cards its Coconut names — this
-        # replaces the normal "always up to 4" rule rather than adding to it.
-        cap = caps_by_key.get(name_key(card.get("fullName") or ""), 1) if fmt == "coconut" else 4
+        # replaces the normal "up to 4" rule rather than adding to it.
+        cap = printed_copy_limit(card)
+        if fmt == "coconut":
+            cap = min(cap, caps_by_key.get(name_key(card.get("fullName") or ""), 1))
         if mode == "collection":
             cap = min(cap, owned_counts.get((card.get("fullName") or "").lower(), 0))
         return cap

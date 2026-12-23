@@ -1098,3 +1098,14 @@ class TestCoconutNamedCopies:
         for out in outputs:
             assert "item card named Pawpsicle" in out
             assert "copies of Fox - Wily in your deck" not in out
+
+
+def test_collection_build_respects_printed_copy_limit(csv_file):
+    from lorcana_mcp.server import build_deck
+    card = _bd_card("Glass Slipper", 2, "Item", "Amber")
+    card["maxCopiesInDeck"] = 2
+    path = csv_file([{"Product Name": "Glass Slipper", "Add to Quantity": "4"}])
+    with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[card]), \
+         patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
+        result = build_deck("Amber", mode="collection", collection_csv=path)
+    assert "2x Glass Slipper" in result
