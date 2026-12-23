@@ -255,3 +255,50 @@ def test_an_unreadable_quantity_is_named_in_a_warning(tmp_path, bad):
 def test_a_blank_quantity_is_zero_without_a_warning(tmp_path):
     rows = [_row("Elsa - Snow Queen", 1), _row("Olaf - Friendly Snowman", "", "3")]
     assert _compare(tmp_path, rows, rows)["bad_quantities"] == []
+
+
+def test_the_same_card_in_another_product_is_a_swap(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1, "1")],
+                      [_row("Elsa - Snow Queen", 1, "99", set_name="Fabled", number="216/204")])
+    (change,) = result["changes"]
+    assert change.kind == "swapped"
+    assert sorted((h.set_name, d) for h, d in change.deltas) == [("Fabled", 1), ("Winterspell", -1)]
+
+
+def test_more_copies_are_priced_from_the_newer_file(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1, price="1.00")],
+                      [_row("Elsa - Snow Queen", 2, price="5.00")])
+    assert [(g.qty, g.price) for g in result["gains"]] == [(1, 5.0)]
+
+
+def test_each_deck_gets_its_own_missing_cards_and_unrecognized_lines(tmp_path):
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first.write_text("2x Elsa - Queen Regent\n3x Not A Card\n")
+    second.write_text("1x Olaf - Friendly Snowman\n")
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 1)], [_row("Elsa - Snow Queen", 1)],
+                      deck_paths=[str(first), str(second)])
+    assert [[e["name"] for e in d["missing"]] for d in result["decks"]] == [
+        ["Elsa - Queen Regent"], ["Olaf - Friendly Snowman"]]
+    assert "- Lines not recognized: 3 × Not A Card" in cd.format_comparison(result)
+
+
+def test_a_file_with_a_byte_order_mark_is_read(tmp_path):
+    path = tmp_path / "bom.csv"
+    path.write_text("Product Name,Add to Quantity\nElsa - Snow Queen,2\n", encoding="utf-8-sig")
+    result = cd.compare_collections(str(path), str(path))
+    assert result["new_copies_total"] == 2
+
+
+def test_a_promo_note_is_not_part_of_the_card_name(tmp_path):
+    result = _compare(tmp_path, [_row("Anna - Ice Breaker", 1, "4")],
+                      [_row("Anna - Ice Breaker", 1, "4"),
+                       _row("Elsa - Snow Queen (Store Championship)", 1, "7")])
+    assert [c.name for c in result["changes"]] == ["Elsa - Snow Queen"]
+
+
+def test_a_long_list_is_cut_and_says_how_many_are_left(tmp_path):
+    new = [_row(f"Card {i}", 1, str(i)) for i in range(cd._MAX_LINES + 3)]
+    text = cd.format_comparison(_compare(tmp_path, [_row("Anna - Ice Breaker", 1, "999")], new))
+    added = text.split("## New cards")[1].split("## ")[0]
+    assert added.count("\n- ") == cd._MAX_LINES + 1
+    assert "…and 3 more" in added
