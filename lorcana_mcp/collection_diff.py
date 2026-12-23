@@ -7,16 +7,15 @@ swap, not as a new card. Several rows for one printing are added up.
 from __future__ import annotations
 
 import csv
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .api import card_full_name, card_index, card_key, is_card_name, is_quest_only_row, match_card
-from .collection import (
-    load_collection_csv, missing_price_notes, price_missing_entries, price_text,
-)
+from .collection import missing_price_notes, price_missing_entries, price_text
 from .deck import parse_deck_list, read_deck_file, what_am_i_missing
 from .names import name_key, strip_promo_suffix
-from .pricing import fetch_price_table, outage_notes, product_price
+from .pricing import Printing, fetch_price_table, outage_notes, product_price, saved_printing
 
 #: Columns a file needs to be read at all, and those only an enriched one has.
 _REQUIRED = ("Product Name", "Add to Quantity")
@@ -24,6 +23,7 @@ _ENRICHED = ("Card Type", "Ink Cost")
 #: Below this share of the old copies still present, the files probably aren't
 #: two exports of one collection.
 _SAME_COLLECTION = 0.8
+_THOUSANDS_RE = re.compile(r"\d{1,3}(,\d{3})+")
 _TOP_VALUE = 10
 _MAX_LINES = 150  # per list in the reply
 
@@ -118,11 +118,25 @@ def read_rows(path: str) -> tuple[list[dict], bool]:
     return rows, all(c in columns for c in _ENRICHED)
 
 
-def _quantity(row: dict) -> int:
-    try:
-        return max(int(float(_cell(row, "Add to Quantity") or 0)), 0)
-    except ValueError:
+def _quantity(row: dict) -> int | None:
+    """Copies in one row: 0 if blank, None if it isn't a whole number."""
+    text = _cell(row, "Add to Quantity")
+    if not text:
         return 0
+    if _THOUSANDS_RE.fullmatch(text):
+        text = text.replace(",", "")
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return int(number) if number >= 0 and number.is_integer() else None
+
+
+def bad_quantities(path: str, rows: list[dict]) -> list[str]:
+    """One "file line N, name: 'value'" for every quantity that can't be read."""
+    return [f"{Path(path).name} line {line}, {_cell(row, 'Product Name')}: "
+            f"'{_cell(row, 'Add to Quantity')}'"
+            for line, row in enumerate(rows, 2) if _quantity(row) is None]
 
 
 def _price(row: dict) -> float | None:
@@ -134,7 +148,7 @@ def _price(row: dict) -> float | None:
 
 def _holding(row: dict) -> Holding:
     return Holding(_cell(row, "Set Name"), _cell(row, "Number"), _cell(row, "Printing"),
-                   _cell(row, "Condition"), _cell(row, "Product ID"), _quantity(row), _price(row))
+                   _cell(row, "Condition"), _cell(row, "Product ID"), _quantity(row) or 0, _price(row))
 
 
 def _printing_id(h: Holding) -> tuple:
@@ -214,6 +228,18 @@ def _priced_today(gain: NewCopies, table: dict) -> NewCopies:
 
 
 # ── Decks and watchlist ────────────────────────────────────────────────────────
+
+def _saved_prices(rows: list[dict]) -> dict[str, Printing]:
+    """The cheapest printing saved in the file, by card key: the fallback when
+    TCGplayer prices can't be fetched."""
+    prices: dict[str, Printing] = {}
+    for row in rows:
+        saved = saved_printing(row)
+        key = card_key(row.get("Product Name") or "")
+        if saved and (key not in prices or saved.price < prices[key].price):
+            prices[key] = saved
+    return prices
+
 
 def _counts(cards: dict[str, Card]) -> dict[str, int]:
     return {key: card.qty for key, card in cards.items()}
@@ -320,7 +346,7 @@ def compare_collections(old_csv: str, new_csv: str, deck_paths: list[str] | None
     missing = [e for d in decks for e in d.get("missing", [])]
     priced = None
     if missing:
-        priced = price_missing_entries(missing, load_collection_csv(new_csv)[1])
+        priced = price_missing_entries(missing, _saved_prices(new_rows))
         entries = iter(priced["entries"])
         for deck in decks:
             if "missing" in deck:
@@ -330,6 +356,7 @@ def compare_collections(old_csv: str, new_csv: str, deck_paths: list[str] | None
         "old_csv": old_csv, "new_csv": new_csv,
         "not_enriched": [p for p, ok in ((old_csv, old_enriched), (new_csv, new_enriched)) if not ok],
         "kept_share": kept_share(old, new),
+        "bad_quantities": bad_quantities(old_csv, old_rows) + bad_quantities(new_csv, new_rows),
         "old_copies": sum(c.qty for c in old.values()),
         "new_copies_total": sum(c.qty for c in new.values()),
         "old_cards": len(old), "new_cards": len(new),
@@ -349,6 +376,11 @@ def _warnings(result: dict) -> list[str]:
     notes = [f"⚠️ {Path(p).name} isn't enriched (run enrich_csv): counts and prices still "
              "work, but quest-only cards can't be told apart."
              for p in result["not_enriched"]]
+    bad = result["bad_quantities"]
+    if bad:
+        notes.append(f"⚠️ {len(bad)} quantities couldn't be read and were counted as 0, so "
+                     "cards may wrongly show as gone or missing: " + "; ".join(bad[:5])
+                     + (f"; and {len(bad) - 5} more" if len(bad) > 5 else "") + ".")
     if result["kept_share"] < _SAME_COLLECTION:
         notes.append(f"⚠️ Only {result['kept_share']:.0%} of the older file's copies are in the "
                      "newer one. Are these two exports of the same collection, in the right "

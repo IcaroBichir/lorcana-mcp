@@ -232,3 +232,26 @@ def test_watchlist_character_with_several_versions_and_none_owned(tmp_path):
     rows = [_row("Anna - Ice Breaker", 1, "4")]
     text = cd.format_comparison(_compare(tmp_path, rows, rows, watchlist="Elsa"))
     assert "- Elsa: not found, you don't own it" in text
+
+
+def test_a_quantity_with_a_thousands_comma_is_read(tmp_path):
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", "1,000")],
+                      [_row("Elsa - Snow Queen", "1,001")])
+    assert (result["old_copies"], result["new_copies_total"]) == (1000, 1001)
+
+
+@pytest.mark.parametrize("bad", ["two", "nan", "-3", "inf", "1e400", "1,5", "2.5"])
+def test_an_unreadable_quantity_is_named_in_a_warning(tmp_path, bad):
+    deck = tmp_path / "deck.txt"
+    deck.write_text("2x Olaf - Friendly Snowman\n")
+    result = _compare(tmp_path, [_row("Elsa - Snow Queen", 4), _row("Olaf - Friendly Snowman", 1, "3")],
+                      [_row("Elsa - Snow Queen", bad), _row("Olaf - Friendly Snowman", 1, "3")],
+                      deck_paths=[str(deck)])
+    text = cd.format_comparison(result)
+    assert f"new.csv line 2, Elsa - Snow Queen: '{bad}'" in text
+    assert "counted as 0" in text
+
+
+def test_a_blank_quantity_is_zero_without_a_warning(tmp_path):
+    rows = [_row("Elsa - Snow Queen", 1), _row("Olaf - Friendly Snowman", "", "3")]
+    assert _compare(tmp_path, rows, rows)["bad_quantities"] == []
