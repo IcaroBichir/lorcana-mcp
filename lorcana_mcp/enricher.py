@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 from .api import (
@@ -39,12 +40,15 @@ _name_index: tuple[list, dict] = ([], {})
 
 
 def _card_named(name: str, lj_cards: list) -> dict | None:
-    """First LorcanaJSON card with this name, ignoring TCGPlayer's trailing
-    "(...)" note. The index is rebuilt only when the card list changes."""
+    """First regular LorcanaJSON card with this name, ignoring TCGPlayer's
+    trailing "(...)" note. Quest-only cards (sets Q1, Q2, ...) are left out.
+    The index is rebuilt only when the card list changes."""
     global _name_index
     if _name_index[0] is not lj_cards:
         index: dict = {}
         for c in lj_cards:
+            if str(c.get("setCode", "")).startswith("Q"):
+                continue
             index.setdefault(name_key(c.get("fullName", "")), c)
         _name_index = (lj_cards, index)
     return _name_index[1].get(name_key(strip_promo_suffix(name)))
@@ -217,7 +221,9 @@ def _resolve(
 
     # LorcanaJSON has every set. lorcana-api.com covers sets 1-11 only and has
     # wrong Inkable flags in several of them, so it's the last resort.
-    candidates = lj_lookup.get((_set_code(set_name), num_i), []) if num_i is not None else []
+    lettered = re.fullmatch(r"(\d+)[a-z]", num_s)  # "4a": LorcanaJSON files 4a-4e under 4
+    slot = int(lettered.group(1)) if lettered else num_i
+    candidates = lj_lookup.get((_set_code(set_name), slot), []) if slot is not None else []
     lj_card = pick_lj_card(candidates, name)
     if lj_card:
         return enrich_from_lj(lj_card)

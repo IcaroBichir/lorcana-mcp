@@ -523,6 +523,24 @@ class TestAudit:
         assert result["unresolved"] == ["[Hyperia City #] Ink Drop"]
 
 
+def test_quest_only_card_stays_blank_although_lorcana_json_has_it():
+    from lorcana_mcp.enricher import _BLANK, _resolve_quest
+    lj = [{"fullName": "Yzma - Made by the Vine", "setCode": "Q3", "number": 7, "type": "Character"}]
+    unmatched = []
+    assert _resolve_quest(_IQ, "7", "Yzma - Made by the Vine", lj, unmatched) == _BLANK
+    assert "quest-only" in unmatched[0]
+
+
+def test_lettered_number_gets_card_data():
+    from lorcana_mcp.api import build_lj_lookup
+    from lorcana_mcp.enricher import _resolve
+    lj = [{"fullName": "Dalmatian Puppy - Tail Wagger", "name": "Dalmatian Puppy", "setCode": "3",
+           "number": 4, "variant": v, "type": "Character"} for v in "ab"]
+    out = _resolve({}, "Into the Inklands", "4b", None, "Dalmatian Puppy - Tail Wagger (4b/204)",
+                   {}, build_lj_lookup(lj), lj, [])
+    assert out[2] == "Character"
+
+
 def test_poorcana_groups_old_and_new_dual_ink_spelling_together():
     out = _filter_poorcana([_row(Ink="Amber, Steel"), _row(Ink="Amber-Steel")])
     assert out.count("### Amber") == 1
