@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import urllib.request
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -414,9 +415,9 @@ def pick_lj_card(candidates: list, product_name: str) -> dict | None:
         return None
     if len(candidates) == 1:
         return candidates[0]
-    key = name_key(strip_promo_suffix(product_name))
+    key = card_key(product_name)
     for c in candidates:
-        if name_key(c.get("fullName", "")) == key:
+        if card_key(c.get("fullName", "")) == key:
             return c
     for c in candidates:
         if key.startswith(name_key(c.get("name", ""))):
@@ -588,44 +589,48 @@ def build_lj_lookup(cards: list[dict]) -> dict:
 
 
 def fetch_format_coconut_cards() -> list[dict]:
-    """Fetch the 18 beta Format Coconut cards from LorcanaJSON (cached 24h).
+    """Fetch the Format Coconut cards from LorcanaJSON (cached 24h).
 
-    Beta data (open beta since 2026-07-28, see the project CLAUDE.md's
-    "Format Coconut" section) — Ravensburger can add, remove, or reword
-    these at any time, and this whole endpoint could disappear if the beta
-    ends. Each entry exposes `name`, `subtitle`, `color`, `abilities` (with
-    per-ability `effect` text), and `associatedCardName` — the real,
-    already-printed character card this Coconut lets a deck run up to 4
-    copies of (every other card in a Coconut deck is capped at 1, per the
-    format's singleton rule).
+    Format Coconut is in open beta, so Ravensburger can add, remove or reword
+    these at any time, and the endpoint could disappear. Each entry has
+    `name`, `subtitle`, `color` ("Amber-Emerald" for a dual-ink card),
+    `abilities` (with per-ability `effect` text) and `associatedCardName`,
+    the printed card the deck may run up to 4 copies of (every other card in
+    a Coconut deck is capped at 1). Soft hyphens are removed from the names.
     """
-    cached = _cache.get("format_coconut_cards")
-    if cached is not None:
-        return cached
-    data = json.loads(_fetch("https://lorcanajson.org/files/current/en/formatCoconutCards.json"))
-    cards = data["cards"]
-    _cache.set("format_coconut_cards", cards)
-    return cards
+    cards = _cache.get("format_coconut_cards")
+    if cards is None:
+        data = json.loads(_fetch("https://lorcanajson.org/files/current/en/formatCoconutCards.json"))
+        cards = data["cards"]
+        _cache.set("format_coconut_cards", cards)
+    return [_clean_coconut_names(c) for c in cards]
+
+
+def _clean_coconut_names(card: dict) -> dict:
+    """LorcanaJSON puts soft hyphens in long names ("Poca\xadhontas")."""
+    cleaned = dict(card)
+    for field in ("name", "subtitle", "fullName", "associatedCardName"):
+        if cleaned.get(field):
+            cleaned[field] = cleaned[field].replace("\u00ad", "")
+    return cleaned
 
 
 def resolve_coconut_card(query: str, coconut_cards: list[dict]) -> dict | None:
-    """Fuzzy-match a query against the 18 beta Format Coconut cards by name/subtitle.
+    """Fuzzy-match a query against the Format Coconut cards by name/subtitle.
 
-    Only 18 cards exist in the beta pool, each with a distinct first `name`,
-    so a simple token-overlap score is enough here — no need for the
-    typo-tolerant substring machinery `score_candidates` uses for the much
+    The pool is small, so a token-overlap score is enough here — no need for
+    the typo-tolerant substring machinery `score_candidates` uses for the much
     larger main card pool. Returns the best-scoring card, or None if the
-    query shares no tokens with any Coconut card's name/subtitle.
+    query shares no tokens with any Coconut card's name/subtitle ("the"
+    doesn't count).
     """
-    query_tokens = set(_tokenize(query))
+    query_tokens = set(name_key(query).split()) - {"the"}
     if not query_tokens:
         return None
     best = None
     best_score = 0.0
     for c in coconut_cards:
-        card_tokens = set(_tokenize(c.get("name", ""))) | set(_tokenize(c.get("subtitle", "")))
-        if not card_tokens:
-            continue
+        card_tokens = set(name_key(f"{c.get('name', '')} {c.get('subtitle', '')}").split()) - {"the"}
         overlap = query_tokens & card_tokens
         if not overlap:
             continue
@@ -657,15 +662,33 @@ def fetch_duels_ink() -> list[dict]:
     return cards
 
 
-def build_duels_lookup(cards: list[dict]) -> dict:
-    """(setCode_str, card_num_int) → card dict.
+class DuelsLookup(dict):
+    """(setCode_str, card_num_int) → duels.ink card, plus `by_name`:
+    card_key(full name) → every duels.ink card with that name.
+
+    The number alone can't identify a card: LorcanaJSON files a promo under a
+    real setCode with its promo number, which is some other card's number in
+    that set. Use duels_card_for / legal_formats, which check the name.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.by_name: dict[str, list[dict]] = {}
+
+
+def build_duels_lookup(cards: list[dict]) -> DuelsLookup:
+    """Index duels.ink cards by (setCode, number) and by name.
 
     duels.ink IDs are "{set}-{num}" for regular cards (e.g. "1-61") and
-    "{set}-PD1-{n}" for promo variants. We only index the regular format
-    since promo numbers don't align with TCGPlayer card numbers.
+    "{set}-PD1-{n}" for promo variants. Only the regular format is indexed by
+    number, since promo numbers don't align with TCGPlayer card numbers; every
+    card is indexed by name.
     """
-    lookup: dict = {}
+    lookup = DuelsLookup()
     for c in cards:
+        key = card_key(c.get("fullName", ""))
+        if key:
+            lookup.by_name.setdefault(key, []).append(c)
         parts = c.get("id", "").split("-")
         if len(parts) == 2:
             try:
@@ -673,6 +696,45 @@ def build_duels_lookup(cards: list[dict]) -> dict:
             except ValueError:
                 continue
     return lookup
+
+
+def _duels_number_hit(card: dict, duels_lookup: dict) -> dict | None:
+    """The duels.ink card at this LorcanaJSON card's (setCode, number), unless
+    it is a differently named card."""
+    try:
+        hit = duels_lookup.get((str(card.get("setCode", "")), int(card.get("number"))))
+    except (TypeError, ValueError):
+        return None
+    if hit is None:
+        return None
+    hit_name = hit.get("fullName")
+    if hit_name and card_key(hit_name) != card_key(card_full_name(card)):
+        return None
+    return hit
+
+
+def duels_card_for(card: dict, duels_lookup: dict) -> dict | None:
+    """The duels.ink entry for a LorcanaJSON card: the same printing when
+    duels.ink has it, else another printing with the same name."""
+    hit = _duels_number_hit(card, duels_lookup)
+    if hit is not None:
+        return hit
+    by_name = getattr(duels_lookup, "by_name", {})
+    same_name = by_name.get(card_key(card_full_name(card)))
+    return same_name[0] if same_name else None
+
+
+def legal_formats(card: dict, duels_lookup: dict) -> set[str] | None:
+    """Formats duels.ink lists for any printing with this card's name, or None
+    if duels.ink doesn't know the card. The ban list is not applied here."""
+    by_name = getattr(duels_lookup, "by_name", {})
+    printings = by_name.get(card_key(card_full_name(card)))
+    if not printings:
+        hit = _duels_number_hit(card, duels_lookup)
+        printings = [hit] if hit is not None else []
+    if not printings:
+        return None
+    return {fmt for p in printings for fmt in p.get("legality", [])}
 
 
 DUELS_FORMAT_LABELS: dict[str, str] = {
@@ -700,17 +762,15 @@ BANNED_CARDS: dict[str, frozenset[str]] = {
 }
 
 
-def _ban_key(name: str) -> str:
-    """Normalize a card name for ban matching: en/em dash → hyphen, collapse
-    whitespace, casefold, and drop a TCGPlayer-style trailing " (...)" promo
-    suffix."""
-    n = re.sub(r"\s*\([^)]*\)\s*$", "", name or "")
-    n = n.replace("–", "-").replace("—", "-")
-    return " ".join(n.split()).casefold()
+def card_key(name: str) -> str:
+    """Comparison key for a card's full name, from any source: name_key with
+    TCGPlayer's trailing "(...)" note dropped. Ownership, legality, bans and
+    dedupe all use this one key."""
+    return name_key(strip_promo_suffix(name))
 
 
 _BANNED_KEYS: dict[str, frozenset[str]] = {
-    fmt: frozenset(_ban_key(n) for n in names) for fmt, names in BANNED_CARDS.items()
+    fmt: frozenset(card_key(n) for n in names) for fmt, names in BANNED_CARDS.items()
 }
 
 
@@ -725,50 +785,51 @@ def card_full_name(card: dict) -> str:
 
 def is_banned(name: str, fmt: str) -> bool:
     """True if a card (by full name) is on the official ban list for fmt."""
-    return _ban_key(name) in _BANNED_KEYS.get(fmt, frozenset())
+    return card_key(name) in _BANNED_KEYS.get(fmt, frozenset())
 
 
 def banned_formats(name: str) -> list[str]:
     """Format ids in which the named card is banned (empty if none)."""
-    key = _ban_key(name)
+    key = card_key(name)
     return [fmt for fmt, keys in _BANNED_KEYS.items() if key in keys]
+
+
+def is_quest_only_card(card: dict) -> bool:
+    """True for a LorcanaJSON card from an Illumineer's Quest set (setCode
+    "Q1", "Q2", ...). Those co-op cards aren't legal in any format."""
+    return str(card.get("setCode", "")).upper().startswith("Q")
 
 
 def lj_card_format_legal(card: dict, fmt: str, duels_lookup: dict) -> bool:
     """True if a LorcanaJSON card is legal in the given format.
 
-    Poorcana is a local convention (Common/Uncommon rarity only), checked
-    straight off the LJ card's own `rarity` field — no duels.ink lookup
-    needed. Coconut (see fetch_format_coconut_cards) has no rotation and, per
-    its official rules, "all released sets permitted" — every card is
-    legal, so this short-circuits True with no lookup either; the format's
-    actual deck-shaping constraints (singleton, ≤3 colors, one Coconut card)
-    are enforced elsewhere (build_deck's coconut-specific max_copies_fn and
-    ink-color check), not here. Every other format cross-references
-    duels.ink's `legality` list by (setCode, number), the same check
-    filter_collection already applies per collection-CSV row, applied here
-    directly to LJ cards (which already carry setCode/number natively).
+    Legality belongs to the card, not the printing: a card is legal if any
+    printing with the same name is, so an old printing or a promo is legal
+    whenever a current reprint is. duels.ink's `legality` lists are matched by
+    name (see legal_formats). Pass the lookup from build_duels_lookup.
 
-    Cards on BANNED_CARDS for the format are never legal, whatever duels.ink
-    says (and this is the only ban check Coconut gets).
+    Poorcana is a local convention (Common/Uncommon rarity only), read off
+    this printing's own `rarity`. Coconut has no rotation and permits all
+    released sets; its deck rules (singleton, ≤3 colors, one Coconut card) are
+    enforced by build_deck.
+
+    Never legal in any format: cards on BANNED_CARDS for the format, whatever
+    duels.ink says (the only ban check Coconut gets), and Illumineer's Quest
+    co-op cards.
     """
-    if is_banned(card_full_name(card), fmt):
+    if is_quest_only_card(card) or is_banned(card_full_name(card), fmt):
         return False
     if fmt == "poorcana":
         return (card.get("rarity") or "").strip() in ("Common", "Uncommon")
     if fmt == "coconut":
         return True
-    set_code = str(card.get("setCode", ""))
-    number = card.get("number")
-    if not set_code or number is None:
-        return False
-    try:
-        duels_card = duels_lookup.get((set_code, int(number)))
-    except (TypeError, ValueError):
-        return False
-    if duels_card is None:
-        return False
-    return fmt in duels_card.get("legality", [])
+    return fmt in (legal_formats(card, duels_lookup) or ())
+
+
+def max_copies(card: dict) -> int | None:
+    """How many copies a deck may run: 4 unless the card says otherwise (The
+    Glass Slipper 2, Dalmatian Puppy 99). None means no limit (Microbots)."""
+    return card.get("maxCopiesInDeck", 4)
 
 
 def filter_by_format(cards: list[dict], fmt: str, duels_lookup: dict | None = None) -> list[dict]:
@@ -794,23 +855,148 @@ def load_all_data() -> tuple[dict, dict, list[dict]]:
     return build_api_lookup(api_cards), build_lj_lookup(lj_cards), lj_cards
 
 
-def search_card(name: str, set_name: str = "") -> dict | None:
-    """Find the single best-matching card by name across LorcanaJSON.
+# ── Card matching ────────────────────────────────────────────────────────────────
 
-    Uses fuzzy token scoring (see score_candidates) and returns the top match,
-    or None if nothing scores above zero. For ambiguous queries where several
-    cards are close contenders, use score_candidates directly to see all of them.
+def _set_recency(card: dict) -> int:
+    """Higher = more recent. Non-numeric set codes (quest sets) sort last."""
+    try:
+        return int(card.get("setCode"))
+    except (TypeError, ValueError):
+        return -1
+
+
+def _is_promo(card: dict) -> bool:
+    return card.get("rarity") == "Special"
+
+
+def _printing_rank(card: dict) -> tuple[bool, int]:
+    """Sort key for the printing that best represents a card: regular prints
+    beat promos, then the newest set wins."""
+    return (not _is_promo(card), _set_recency(card))
+
+
+def _in_set(card: dict, set_name: str) -> bool:
+    """True if set_name is empty or part of the card's set name."""
+    return set_name.strip().lower() in LJCODE_TO_SETNAME.get(str(card.get("setCode")), "").lower()
+
+
+class CardIndex:
+    """Exact-name lookups over one LorcanaJSON card list."""
+
+    def __init__(self, cards: list[dict]) -> None:
+        self.by_name: dict[str, list[dict]] = {}
+        self.by_character: dict[str, list[dict]] = {}
+        for c in cards:
+            full, character = card_key(card_full_name(c)), name_key(c.get("name") or "")
+            if full:
+                self.by_name.setdefault(full, []).append(c)
+            if character:
+                self.by_character.setdefault(character, []).append(c)
+
+    def find(self, name: str, set_name: str = "") -> dict | None:
+        """The newest regular printing of the card with exactly this full name."""
+        printings = [c for c in self.by_name.get(card_key(name), []) if _in_set(c, set_name)]
+        return max(printings, key=_printing_rank, default=None)
+
+    def versions(self, character: str, set_name: str = "") -> list[dict]:
+        """One printing of each card with exactly this character name, newest
+        first. A trailing "(...)" isn't ignored here: it may be a wrong subtitle."""
+        best: dict[str, dict] = {}
+        for c in self.by_character.get(name_key(character), []):
+            if not _in_set(c, set_name):
+                continue
+            key = card_key(card_full_name(c))
+            if key not in best or _printing_rank(c) > _printing_rank(best[key]):
+                best[key] = c
+        return sorted(best.values(), key=_printing_rank, reverse=True)
+
+
+_card_index_cache: tuple[list[dict], CardIndex] | None = None
+
+
+def card_index(cards: list[dict] | None = None) -> CardIndex:
+    """The index for `cards` (default: the current LorcanaJSON data), built once
+    per card list."""
+    global _card_index_cache
+    if cards is None:
+        cards = fetch_lorcana_json()
+    cached = _card_index_cache
+    if cached is None or cached[0] is not cards:
+        cached = _card_index_cache = (cards, CardIndex(cards))
+    return cached[1]
+
+
+def is_card_name(text: str) -> bool:
+    """True if text is exactly a card's full name, ignoring spelling details."""
+    return card_index().find(text) is not None
+
+
+@dataclass(frozen=True)
+class CardMatch:
+    """What match_card found.
+
+    kind: "exact" (full name), "character" (bare character name), "fuzzy" (a
+    confident close match) or "none". `card` is None only for "none".
+    `versions` lists every card with that character name, for "character".
+    `suggestions` holds up to 3 "did you mean" cards, for "none".
     """
-    candidates = score_candidates(name, set_name)
-    return candidates[0][1] if candidates else None
+    kind: str
+    card: dict | None = None
+    versions: list[dict] = field(default_factory=list)
+    suggestions: list[dict] = field(default_factory=list)
+
+
+def match_card(name: str, set_name: str = "", strict: bool = False) -> CardMatch:
+    """Find the card a name refers to: exact full name first, then exact
+    character name (newest version), then a confident fuzzy match.
+
+    strict=True is for deck lists, where a wrong guess corrupts the result: it
+    accepts only a full name, or a character name that belongs to one card.
+    """
+    index = card_index()
+    card = index.find(name, set_name)
+    if card:
+        return CardMatch("exact", card)
+    versions = index.versions(name, set_name)
+    if len(versions) == 1 or (versions and not strict):
+        return CardMatch("character", versions[0], versions=versions)
+    if versions:
+        return CardMatch("none", suggestions=versions[:3])
+
+    fuzzy = _classify_candidates(name, score_candidates(name, set_name))
+    cards = [c for _, c in fuzzy["candidates"]]
+    if fuzzy["match_type"] == "resolved" and not strict:
+        return CardMatch("fuzzy", cards[0])
+    if not cards:
+        # "Diablo - Wrong Subtitle": offer that character's real cards.
+        cards = index.versions(_character_part(name) or "", set_name)[:3]
+    return CardMatch("none", suggestions=cards)
+
+
+def search_card(name: str, set_name: str = "") -> dict | None:
+    """The card match_card finds for this name, or None. Use match_card when
+    you need to know how it matched, or suggestions for a name that didn't."""
+    return match_card(name, set_name).card
 
 # ── Fuzzy card resolution ────────────────────────────────────────────────────────
 
-_WORD_RE = re.compile(r"[a-z0-9]+")
+# Longer than any card name; keeps pasted text from making fuzzy scoring crawl.
+_MAX_QUERY_TOKENS = 20
 
 
 def _tokenize(text: str) -> list[str]:
-    return _WORD_RE.findall(text.lower())
+    return name_key(text).split()
+
+
+def _query_tokens(query: str) -> list[str]:
+    """A query's distinct words, in order, capped at _MAX_QUERY_TOKENS."""
+    return list(dict.fromkeys(_tokenize(query)))[:_MAX_QUERY_TOKENS]
+
+
+def _character_part(query: str) -> str | None:
+    """The character in "Character - Subtitle", or None without a dash."""
+    parts = re.split(r"\s[-–—]\s", query, maxsplit=1)
+    return parts[0] if len(parts) == 2 else None
 
 
 def _token_match(query_token: str, card_token: str) -> bool:
@@ -819,7 +1005,9 @@ def _token_match(query_token: str, card_token: str) -> bool:
     Exact match always counts. Substring containment only kicks in once both
     tokens are 3+ letters — otherwise short tokens like "o" or "of" become
     accidental substrings of unrelated long words (e.g. "te" is a substring of
-    "musketeer") and pollute the results. Fuzzy-ratio matching (for typos like
+    "musketeer") and pollute the results. A card word inside a longer query word
+    must also be most of it, so "princess" matches "princesses" but "here" doesn't
+    match "vitalisphere". Fuzzy-ratio matching (for typos like
     "musketer" vs "musketeer") requires 5+ letters on both sides — below that,
     unrelated short words collide too easily ("elsa" vs "elisa" scores 0.89).
     """
@@ -827,10 +1015,15 @@ def _token_match(query_token: str, card_token: str) -> bool:
         return True
     if len(query_token) < 3 or len(card_token) < 3:
         return False
-    if query_token in card_token or card_token in query_token:
+    if query_token in card_token:
+        return True
+    if card_token in query_token and len(card_token) >= 0.75 * len(query_token):
         return True
     if len(query_token) >= 5 and len(card_token) >= 5:
-        return difflib.SequenceMatcher(None, query_token, card_token).ratio() >= 0.85
+        matcher = difflib.SequenceMatcher(None, query_token, card_token)
+        # The quick ratios are cheap upper bounds that rule out most pairs.
+        return (matcher.real_quick_ratio() >= 0.85 and matcher.quick_ratio() >= 0.85
+                and matcher.ratio() >= 0.85)
     return False
 
 
@@ -873,35 +1066,23 @@ def _card_score(query_tokens: list[str], card: dict) -> float:
     return recall * 0.85 + precision * 0.15
 
 
-def _set_recency(card: dict) -> int:
-    """Higher = more recent. Non-numeric set codes (promo sets) sort last."""
-    try:
-        return int(card.get("setCode"))
-    except (TypeError, ValueError):
-        return -1
-
-
 def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]:
     """Score every LorcanaJSON card against a fuzzy query.
 
     Tolerates missing dashes/subtitles, word order, and minor typos. An exact
     fullName match always scores 1.0. Ties (e.g. a bare character name like
     "Elsa" matching every version of that character) are broken by set
-    recency. Cards are deduplicated by fullName, keeping the best-scoring /
-    most recent instance. Returns (score, card) pairs sorted best-first;
+    recency. Printings of one card are merged, keeping the newest regular one.
+    Returns (score, card) pairs sorted best-first;
     empty if nothing scores above zero.
     """
     lj_cards = fetch_lorcana_json()
-    query_tokens = _tokenize(query)
+    query_tokens = _query_tokens(query)
     if not query_tokens:
         return []
 
     if set_name:
-        set_name_lower = set_name.lower()
-        lj_cards = [
-            c for c in lj_cards
-            if set_name_lower in LJCODE_TO_SETNAME.get(str(c.get("setCode")), "").lower()
-        ]
+        lj_cards = [c for c in lj_cards if _in_set(c, set_name)]
 
     query_token_set = set(query_tokens)
     best_by_name: dict[str, tuple[float, dict]] = {}
@@ -909,14 +1090,15 @@ def score_candidates(query: str, set_name: str = "") -> list[tuple[float, dict]]
         score = _card_score(query_tokens, c)
         if score <= 0:
             continue
-        full_name = c.get("fullName", "")
+        full_name = card_full_name(c)
         # Token-set equality catches "jafar newly crowned" == "Jafar - Newly
         # Crowned" even though punctuation/word order differ.
         if query_token_set == set(_tokenize(full_name)):
             score = 1.0
-        existing = best_by_name.get(full_name)
-        if existing is None or (score, _set_recency(c)) > (existing[0], _set_recency(existing[1])):
-            best_by_name[full_name] = (score, c)
+        key = card_key(full_name)
+        existing = best_by_name.get(key)
+        if existing is None or (score, _printing_rank(c)) > (existing[0], _printing_rank(existing[1])):
+            best_by_name[key] = (score, c)
 
     return sorted(best_by_name.values(), key=lambda sc: (sc[0], _set_recency(sc[1])), reverse=True)
 
@@ -927,31 +1109,74 @@ _NOT_FOUND_FLOOR = 0.35
 # to auto-resolve instead of asking the user to disambiguate.
 _RESOLVED_MIN_SCORE = 0.85
 _RESOLVED_MIN_GAP = 0.15
+# A typo in an otherwise complete name ("Goofy - Musketer"): how alike the two
+# names must be letter by letter, and how far ahead of the next closest.
+_TYPO_MIN_RATIO = 0.9
+_TYPO_MIN_GAP = 0.05
 
 
-def resolve_card(query: str, set_name: str = "") -> dict:
-    """Classify a fuzzy card query as resolved / ambiguous / not_found.
+def _typo_match(query: str, candidates: list[tuple[float, dict]]) -> tuple[float, dict] | None:
+    """The candidate whose full name is nearly identical to the query, if one
+    clearly is. Only the top scorers are compared."""
+    key = name_key(query)
+    ratios = sorted(
+        ((difflib.SequenceMatcher(None, key, card_key(card_full_name(c))).ratio(), i)
+         for i, (_, c) in enumerate(candidates[:10])),
+        reverse=True,
+    )
+    if not ratios or ratios[0][0] < _TYPO_MIN_RATIO:
+        return None
+    if len(ratios) > 1 and ratios[0][0] - ratios[1][0] < _TYPO_MIN_GAP:
+        return None
+    return candidates[ratios[0][1]]
 
-    Returns {"match_type": "resolved" | "ambiguous" | "not_found",
-             "candidates": [(score, card), ...]}.
 
-    "resolved" means one candidate is confident and clearly ahead of the
-    runner-up (candidates has exactly 1 entry). "ambiguous" means several
-    candidates are plausible — e.g. a bare name like "Elsa" matching every
-    version of that character, or a vague query like "big pete" that only
-    partially identifies a card — and returns the top 3. "not_found" means
-    nothing cleared the noise floor.
-    """
-    candidates = score_candidates(query, set_name)
+def _same_character(query: str, card: dict) -> bool:
+    """False if the query names a character ("Baloo - ...") and the card is
+    clearly someone else's. A small typo in the character is fine."""
+    character = _character_part(query)
+    if character is None:
+        return True
+    names = name_key(character), name_key(card.get("name") or "")
+    return difflib.SequenceMatcher(None, *names).ratio() >= 0.8
+
+
+def _classify_candidates(query: str, candidates: list[tuple[float, dict]]) -> dict:
+    """Turn score_candidates output into resolve_card's result shape. A
+    "resolved" result here is a guess, so it has "close_match": True."""
     if not candidates or candidates[0][0] < _NOT_FOUND_FLOOR:
         return {"match_type": "not_found", "candidates": []}
 
     top_score = candidates[0][0]
     runner_up = candidates[1][0] if len(candidates) > 1 else 0.0
-    if top_score >= _RESOLVED_MIN_SCORE and top_score - runner_up >= _RESOLVED_MIN_GAP:
-        return {"match_type": "resolved", "candidates": candidates[:1]}
-
+    clear_winner = top_score >= _RESOLVED_MIN_SCORE and top_score - runner_up >= _RESOLVED_MIN_GAP
+    best = candidates[0] if clear_winner else _typo_match(query, candidates)
+    if best and _same_character(query, best[1]):
+        return {"match_type": "resolved", "candidates": [best], "close_match": True}
     return {"match_type": "ambiguous", "candidates": candidates[:3]}
+
+
+def resolve_card(query: str, set_name: str = "") -> dict:
+    """Classify a card query as resolved / ambiguous / not_found.
+
+    Returns {"match_type": "resolved" | "ambiguous" | "not_found",
+             "candidates": [(score, card), ...]}, plus "close_match": True when
+    a resolved card is a guess rather than the exact name.
+
+    "resolved" means the query is a card's exact name, or one candidate is
+    confident and clearly ahead of the runner-up (candidates has exactly 1
+    entry). "ambiguous" means several candidates are plausible — e.g. a bare
+    name like "Elsa" matching every version of that character, or a vague
+    query like "big pete" that only partially identifies a card — and returns
+    the top 3. "not_found" means nothing cleared the noise floor.
+    """
+    index = card_index()
+    exact = index.find(query, set_name)
+    versions = [exact] if exact else index.versions(query, set_name)
+    if versions:
+        match_type = "resolved" if len(versions) == 1 else "ambiguous"
+        return {"match_type": match_type, "candidates": [(1.0, c) for c in versions[:3]]}
+    return _classify_candidates(query, score_candidates(query, set_name))
 
 # ── Card search / filtering ─────────────────────────────────────────────────────
 
@@ -984,17 +1209,24 @@ def dedupe_by_full_name(cards: list[dict]) -> list[dict]:
     allCards.json lists each printing as a separate entry, so the same card
     (e.g. a base + Enchanted pair) can appear twice with identical gameplay
     stats — see CLAUDE.md's note that Enchanted/Epic cards are gameplay-
-    identical to their base version. Keeps the first occurrence of each name.
+    identical to their base version. Spelling variants of one name ("Let It Go"
+    / "Let it Go") are one card. Keeps the first occurrence of each name.
     """
     seen: set[str] = set()
     result = []
     for c in cards:
-        full_name = c.get("fullName", "")
-        if full_name in seen:
+        key = card_key(c.get("fullName", ""))
+        if key in seen:
             continue
-        seen.add(full_name)
+        seen.add(key)
         result.append(c)
     return result
+
+
+def _flat_text(text: str) -> str:
+    """Lowercased, with every line break or run of spaces as one space.
+    LorcanaJSON's fullText breaks lines where the printed card does."""
+    return " ".join((text or "").split()).lower()
 
 
 def filter_cards(
@@ -1012,11 +1244,11 @@ def filter_cards(
     """Filter LorcanaJSON cards by any combination of the given criteria.
 
     `colors` matches if the card has ANY of the given colors (dual-ink cards
-    match on either half). All other filters are ANDed together.
+    match on either half). All other filters are ANDed together. `ability_text`
+    ignores case, line breaks and extra spaces.
     """
     colors_lower = {c.lower() for c in colors} if colors else None
-    set_name_lower = set_name.lower() if set_name else ""
-    ability_text_lower = ability_text.lower() if ability_text else ""
+    ability_text_flat = _flat_text(ability_text)
     subtype_lower = subtype.lower() if subtype else ""
 
     result = []
@@ -1032,10 +1264,8 @@ def filter_cards(
         if rarity and c.get("rarity", "").lower() != rarity.lower():
             continue
 
-        if set_name_lower:
-            set_display = LJCODE_TO_SETNAME.get(str(c.get("setCode")), "")
-            if set_name_lower not in set_display.lower():
-                continue
+        if set_name and not _in_set(c, set_name):
+            continue
 
         cost = c.get("cost")
         if cost_min is not None and (not isinstance(cost, int) or cost < cost_min):
@@ -1046,7 +1276,7 @@ def filter_cards(
         if keyword and not _card_has_keyword(c, keyword):
             continue
 
-        if ability_text_lower and ability_text_lower not in c.get("fullText", "").lower():
+        if ability_text_flat and ability_text_flat not in _flat_text(c.get("fullText", "")):
             continue
 
         if subtype_lower and subtype_lower not in [s.lower() for s in (c.get("subtypes") or [])]:

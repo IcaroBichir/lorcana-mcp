@@ -15,9 +15,9 @@ Puppy/Red Panda Shift (subtype-targeted, not name-targeted) and Universal
 Shift (no target) are out of scope for this — see `_shift_target_names`.
 
 The other piece of scoped synergy awareness is Format Coconut (see
-`compute_coconut_synergy`): a hand-curated per-Coconut tag table, since with
-only 18 beta cards there's no general pattern to derive this from the way
-Shift-family keywords share one.
+`compute_coconut_synergy`): a hand-curated per-Coconut tag table, since each
+Coconut ability is different and there's no general pattern to derive this
+from the way Shift-family keywords share one.
 
 See `build_deck` in server.py for the tool that wires this up and surfaces
 these caveats to the user.
@@ -25,9 +25,12 @@ these caveats to the user.
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import Callable, Iterable
 
-from .api import _card_colors, dedupe_by_full_name, filter_by_format, is_song, singer_value
+from .api import (
+    _card_colors, card_full_name, card_key, filter_by_format, is_banned, is_song, max_copies, singer_value,
+)
+from .names import name_key
 
 # ── Candidate pool ───────────────────────────────────────────────────────────
 
@@ -94,6 +97,15 @@ def _color_subset_ok(card: dict, allowed: set[str]) -> bool:
     return bool(card_colors) and card_colors <= allowed
 
 
+def _one_printing_per_name(cards: list[dict]) -> list[dict]:
+    """One printing per card name: the first non-promo one (rarity "Special"
+    marks a promo), else the first promo."""
+    chosen: dict[str, dict] = {}
+    for card in sorted(cards, key=lambda c: c.get("rarity") == "Special"):
+        chosen.setdefault(name_key(card_full_name(card)), card)
+    return list(chosen.values())
+
+
 def build_candidate_pool(
     lj_cards: list[dict],
     ink_colors: list[str],
@@ -103,28 +115,34 @@ def build_candidate_pool(
     owned_counts: dict[str, int] | None = None,
     preview_codes: set[str] | None = None,
 ) -> list[dict]:
-    """Assemble the legal candidate pool for deck building: dedupe alt-art
-    duplicates, restrict to cards whose full color set fits within
-    `ink_colors`, restrict to format-legal cards, optionally restrict to a
-    rotation-safe set-code allowlist, and optionally (collection mode) drop
-    any card owned zero copies. Per-card copy caps are applied later, during
-    allocation — this only decides inclusion. Cards from `preview_codes`
-    sets (see preview_set_codes) skip the format check, since no format
+    """Assemble the legal candidate pool for deck building: restrict to cards
+    whose full color set fits within `ink_colors`, restrict to format-legal
+    printings, optionally restrict to a rotation-safe set-code allowlist,
+    then keep one printing per name, and optionally (collection mode) drop
+    any card owned zero copies. Filtering runs before the dedupe so that any
+    qualifying reprint counts (e.g. an Uncommon reprint of a Rare, for
+    Poorcana). Per-card copy caps are applied later, during allocation — this
+    only decides inclusion. Cards from `preview_codes` sets (see preview_set_codes) skip the format check, since no format
     lists them as legal before release, and always count as rotation-safe —
     an upcoming set is by construction in the newest rotation group."""
     allowed = {c.strip().lower() for c in ink_colors}
     preview_codes = preview_codes or set()
-    pool = dedupe_by_full_name(lj_cards)
-    pool = [c for c in pool if _color_subset_ok(c, allowed)]
-    preview = [c for c in pool if str(c.get("setCode")) in preview_codes]
+    pool = [c for c in lj_cards if _color_subset_ok(c, allowed)]
+    preview = [
+        c for c in pool
+        if str(c.get("setCode")) in preview_codes and not is_banned(card_full_name(c), fmt)
+    ]
     pool = filter_by_format(
         [c for c in pool if str(c.get("setCode")) not in preview_codes], fmt, duels_lookup,
     )
     if rotation_safe_codes is not None:
         pool = [c for c in pool if str(c.get("setCode")) in rotation_safe_codes]
-    pool += preview
+    # Legal printings first, so a card is only marked preview if it has no other.
+    pool = _one_printing_per_name(pool)
+    names = {name_key(card_full_name(c)) for c in pool}
+    pool += [c for c in _one_printing_per_name(preview) if name_key(card_full_name(c)) not in names]
     if owned_counts is not None:
-        pool = [c for c in pool if owned_counts.get((c.get("fullName") or "").lower(), 0) > 0]
+        pool = [c for c in pool if owned_counts.get(card_key(c.get("fullName") or ""), 0) > 0]
     return pool
 
 
@@ -369,42 +387,48 @@ def compute_shift_synergy(pool: list[dict]) -> tuple[dict[str, float], list[dict
 
 # ── Format Coconut synergy (beta, see api.fetch_format_coconut_cards) ──────────
 
-# One hand-curated synergy hint per Coconut card, keyed by the Coconut's own
-# `name` field (lowercased) — mirrors this project's CLAUDE.md "Format
-# Coconut" section, which documents the same 18 cards with the same intent.
-# Only 18 cards exist, each with a genuinely different payoff shape (subtype
-# tribal, keyword-matters, cost-band, named-character chain, ...), so unlike
-# Shift-family synergy above this isn't derivable from the card data itself
-# — it has to be told what each Coconut's ability actually rewards. A tag is
-# (kind, value); a card matching ANY of a Coconut's tags gets the bonus.
+_DEALS_DAMAGE = r"\bdeals? (up to )?\d+ damage\b|\bdeals? damage equal\b"
+_REMOVES_DAMAGE = r"\bremove (up to )?(\d+|all) damage\b"
+_DRAWS = r"\bdraws? (a card|\d+ cards|cards)\b"
+
+# What each Coconut's ability rewards, read from its card text (live pool,
+# 2026-12-23) and keyed by the Coconut's `name`. Each payoff has a different
+# shape, so it can't be derived from the data. A tag is (kind, value); a card
+# matching ANY of a Coconut's tags gets the bonus. An empty list means the
+# ability asks nothing of the deck beyond the associated card.
 _COCONUT_SYNERGY_TAGS: dict[str, list[tuple[str, str]]] = {
-    "scar":            [("subtype", "Ally")],
-    "ariel":           [("subtype", "Princess"), ("type", "Song")],
-    "winnie the pooh": [("no_ability", "")],
-    "stitch":          [("cost_le", "2")],
-    "ursula":          [("type", "Song")],
-    "mickey mouse":    [("name_contains", "mickey mouse")],
-    "mufasa":          [("cost_ge", "6")],
-    "nick wilde":      [("type", "Item")],
-    "snow white":      [("subtype", "Seven Dwarfs"), ("name_contains", "snow white")],
-    "donald duck":     [("keyword", "Boost")],
-    "mr. incredible":  [("subtype", "Super")],
-    "moana":           [("name_contains", "moana"), ("name_contains", "heihei"), ("name_contains", "pua")],
-    "john silver":     [("type", "Location")],
-    # Robin Hood - Sneaky Sleuth's real ability (confirmed 2026-08-31 against
-    # the actual beta card, correcting an earlier fabricated "named Robin
-    # Hood" chain assumption) is a one-shot "once per game, deal 1 damage to
-    # each opposing character" — no repeatable trigger and nothing for a
-    # deck to build toward, so intentionally no synergy tags here. The
-    # `name_contains "robin hood"` / `text_contains "deal"` tags previously
-    # here rewarded a nonexistent payoff and the latter was also far too
-    # broad (matches any card whose text contains the word "deal").
-    "robin hood":      [],
-    "tinker bell":     [("text_contains", "deal")],
-    "sisu":            [("keyword", "Ward"), ("keyword", "Resist")],
-    "pocahontas":      [("text_contains", "lore")],
-    "dumbo":           [("text_contains", "⟳"), ("text_contains", "exert")],
+    "Scar": [("subtype", "Ally")],
+    "Ariel": [("subtype", "Princess"), ("type", "Song")],
+    "Winnie the Pooh": [("vanilla", "")],
+    "Stitch": [("character_cost_le", "2")],
+    "Ursula": [("type", "Song"), ("named", "Ursula")],
+    "Mickey Mouse": [("named", "Mickey Mouse")],
+    "Mufasa": [("cost_ge", "6")],
+    "Nick Wilde": [("type", "Item")],
+    "Snow White": [("subtype", "Seven Dwarfs"), ("named", "Snow White")],
+    "Donald Duck": [("keyword", "Boost")],
+    "Mr. Incredible": [("subtype", "Super")],
+    "Moana": [("named", "Moana"), ("named", "Heihei"), ("named", "Pua")],
+    "John Silver": [("type", "Location")],
+    "Robin Hood": [("named", "Robin Hood")],
+    "Tinker Bell": [("text_matches", _DEALS_DAMAGE)],
+    "Sisu": [("strength_ge", "4")],
+    "Pocahontas": [("lore_ge", "2")],
+    "Dumbo": [("exert_ability", "")],
+    "Woody & Buzz Lightyear": [("subtype", "Toy"), ("named", "Woody"), ("named", "Buzz Lightyear")],
+    "Belle & Beast": [("character_cost_ge", "5")],
+    "Peter Pan & Tinker Bell": [("keyword", "Evasive")],
+    "The Madrigal Family": [("text_matches", _REMOVES_DAMAGE)],
+    "Aladdin & Genie": [("text_matches", _DRAWS), ("named", "Aladdin"), ("named", "Genie")],
+    "The Vine": [("subtype", "Floodborn")],
+    "Darkwing Duck & Launchpad": [("keyword", "Challenger"), ("keyword", "Rush")],
+    "Pete": [("type", "Action")],
+    "The Black Cauldron": [],
+    "Merida": [("keyword", "Bodyguard")],
+    "Judy Hopps": [("subtype", "Detective")],
+    "Maui": [("action_cost_ge", "4")],
 }
+_TAGS_BY_KEY = {name_key(n): tags for n, tags in _COCONUT_SYNERGY_TAGS.items()}
 
 # Same tier as the Shift synergy bonus above — meaningful nudge, not a
 # guaranteed inclusion on its own.
@@ -417,26 +441,43 @@ _COCONUT_SYNERGY_BONUS = 2.0
 _COCONUT_ASSOCIATED_BONUS = 4.0
 
 
+def _has_exert_ability(card: dict) -> bool:
+    return card.get("type") == "Character" and any(
+        ab.get("type") == "activated" and "⟳" in "".join(ab.get("costs") or [])
+        for ab in card.get("abilities", [])
+    )
+
+
 def _matches_coconut_tag(card: dict, kind: str, value: str) -> bool:
+    ctype = card.get("type")
     if kind == "subtype":
         return value.lower() in [s.lower() for s in (card.get("subtypes") or [])]
     if kind == "keyword":
         return value.lower() in [k.lower() for k in _keywords_of(card)]
     if kind == "type":
-        return is_song(card) if value == "Song" else card.get("type") == value
-    if kind == "name_contains":
-        return value.lower() in (card.get("name") or "").lower()
-    if kind == "text_contains":
-        return value.lower() in (card.get("fullText") or "").lower()
-    if kind == "no_ability":
-        return not card.get("abilities")
-    if kind == "cost_le":
-        cost = card.get("cost")
-        return isinstance(cost, int) and cost <= int(value)
-    if kind == "cost_ge":
-        cost = card.get("cost")
-        return isinstance(cost, int) and cost >= int(value)
-    return False
+        return is_song(card) if value == "Song" else ctype == value
+    if kind == "named":
+        return f" {name_key(value)} " in f" {name_key(card.get('name') or '')} "
+    if kind == "text_matches":
+        text = " ".join((card.get("fullText") or "").split())
+        return re.search(value, text, re.IGNORECASE) is not None
+    if kind == "vanilla":
+        return ctype == "Character" and not card.get("abilities")
+    if kind == "exert_ability":
+        return _has_exert_ability(card)
+    return _matches_coconut_stat(card, kind, int(value))
+
+
+def _matches_coconut_stat(card: dict, kind: str, value: int) -> bool:
+    """Numeric tags: "<stat>_le/_ge", optionally limited to one card type by a
+    "character_" or "action_" prefix."""
+    *scope, stat, op = kind.split("_")
+    if scope and card.get("type") != scope[0].capitalize():
+        return False
+    number = card.get(stat)
+    if not isinstance(number, int):
+        return False
+    return number <= value if op == "le" else number >= value
 
 
 def compute_coconut_synergy(pool: list[dict], coconut: dict) -> dict[str, float]:
@@ -446,20 +487,18 @@ def compute_coconut_synergy(pool: list[dict], coconut: dict) -> dict[str, float]
     to 4 copies of) always wins the higher bonus so it isn't crowded out by
     same-tag filler the way it otherwise could be on raw stats alone, and
     every other pool card matching one of the Coconut's synergy tags (see
-    `_COCONUT_SYNERGY_TAGS`) gets the lower one. A Coconut name missing from
-    the hand-curated tag table still gets its associated-character bonus —
-    only the tag-based half is skipped — so callers still get a sensibly
-    headlined, if untargeted, build.
+    `_COCONUT_SYNERGY_TAGS`) gets the lower one. A Coconut with no tags (new
+    to the pool, or nothing to build toward) still gets its
+    associated-character bonus, so the build is headlined but untargeted.
     """
-    coconut_name = (coconut.get("name") or "").strip().lower()
-    associated_full_name = coconut.get("associatedCardName", "")
-    tags = _COCONUT_SYNERGY_TAGS.get(coconut_name, [])
+    associated_key = name_key(coconut.get("associatedCardName", ""))
+    tags = _TAGS_BY_KEY.get(name_key(coconut.get("name") or ""), [])
     bonus: dict[str, float] = {}
     for card in pool:
         fn = card.get("fullName", "")
         if not fn:
             continue
-        if fn == associated_full_name:
+        if name_key(fn) == associated_key:
             bonus[fn] = _COCONUT_ASSOCIATED_BONUS
         elif tags and any(_matches_coconut_tag(card, kind, value) for kind, value in tags):
             bonus[fn] = _COCONUT_SYNERGY_BONUS
@@ -591,6 +630,15 @@ def _cost_bracket(cost: int) -> str:
     return "7+"
 
 
+def printed_copy_limit(card: dict) -> int:
+    """Most copies of `card` the builder will use in a Constructed deck: 4, or
+    fewer when the card says so (`maxCopiesInDeck`, e.g. The Glass Slipper 2).
+    Cards allowing more, or with no limit (null), stay at 4 so one card
+    doesn't fill the deck."""
+    limit = max_copies(card)
+    return 4 if limit is None else min(4, limit)
+
+
 def allocate_deck(
     pool: list[dict],
     targets: dict[str, int] | None = None,
@@ -600,11 +648,11 @@ def allocate_deck(
     per_card_max: int = 4,
 ) -> list[tuple[dict, int]]:
     """Greedily fill each cost bucket toward its target with the highest-
-    scoring cards, respecting `max_copies_fn` (default: always up to 4) and
-    soft type caps. A backfill pass (ignoring bucket targets, still
-    respecting copy/type caps) tries to reach `total` from whatever pool
-    remains, so a shortfall reflects a genuine ceiling on the pool — never
-    padding with irrelevant fillers to fake a full 60.
+    scoring cards, respecting `max_copies_fn` (default: `printed_copy_limit`) and
+    soft type caps. A backfill pass (ignoring bucket targets and type caps,
+    still respecting copy caps) then adds cards, or more copies of cards
+    already picked, so a shortfall only happens when every card in the pool
+    is at its copy cap.
 
     `synergy_bonus` (from `compute_shift_synergy`, keyed by fullName) is
     added directly into the ranking score. This matters in two ways: it
@@ -622,15 +670,16 @@ def allocate_deck(
     sufficient there.
 
     `per_card_max` is the most copies of one card a single take can add —
-    the Constructed 4-copy rule by default. Sealed has no copy limit, so
-    `sealed.build_sealed_deck` raises it and lets `max_copies_fn` (the
-    opened quantity) be the only cap.
+    the Constructed 4-copy rule by default. `max_copies_fn` is the cap on a
+    card's total copies. Sealed has no copy limit, so
+    `sealed.build_sealed_deck` raises `per_card_max` and lets `max_copies_fn`
+    (the opened quantity) be the only cap.
     """
     if targets is None:
         targets = curve_targets()
     targets = dict(targets)
     total = sum(targets.values())
-    max_copies_fn = max_copies_fn or (lambda c: 4)
+    max_copies_fn = max_copies_fn or printed_copy_limit
     synergy_bonus = synergy_bonus or {}
 
     def _ranked_score(c: dict) -> float:
@@ -644,17 +693,17 @@ def allocate_deck(
         if isinstance(cost, int):
             by_bucket[_cost_bracket(cost)].append(card)
 
-    picks: list[tuple[dict, int]] = []
-    used_names: set[str] = set()
+    taken: dict[str, tuple[dict, int]] = {}
     type_counts: dict[str, int] = {}
     grand_total = 0
 
     def try_take(card: dict, want: int, enforce_type_cap: bool) -> int:
         nonlocal grand_total
         name = card.get("fullName", "")
-        if not name or name in used_names or want <= 0:
+        if not name or want <= 0:
             return 0
-        cap = min(want, max(0, max_copies_fn(card)))
+        have = taken[name][1] if name in taken else 0
+        cap = min(want, max_copies_fn(card) - have)
         if cap <= 0:
             return 0
         ctype = card.get("type")
@@ -664,8 +713,7 @@ def allocate_deck(
                 cap = min(cap, max(0, type_cap - type_counts.get(ctype, 0)))
             if cap <= 0:
                 return 0
-        picks.append((card, cap))
-        used_names.add(name)
+        taken[name] = (card, have + cap)
         type_counts[ctype] = type_counts.get(ctype, 0) + cap
         grand_total += cap
         return cap
@@ -693,6 +741,7 @@ def allocate_deck(
                 break
             try_take(card, min(per_card_max, total - grand_total), enforce_type_cap=False)
 
+    picks = list(taken.values())
     if synergy_info:
         picks = _enforce_all_relation_synergies(picks, ranked, max_copies_fn, synergy_info)
 
@@ -765,71 +814,99 @@ def _enforce_all_relation_synergies(
     return [(picks_map[fn][0], picks_map[fn][1]) for fn in order if picks_map[fn][1] > 0]
 
 
+# "You can have up to 4 copies of [an item card named ]X in your deck."
+_COPY_RULE_RE = re.compile(
+    r"[^.]*?up to (\d+) copies of (?:an? \w+ card named )?(.+?) in your deck\.?\s*", re.IGNORECASE,
+)
+
+
+def coconut_copy_caps(coconut: dict) -> dict[str, int]:
+    """{card full name: copy cap} for the cards a Coconut deck may run more
+    than one of: the associated card first, then any other card an ability
+    names (Nick Wilde also allows 4 Pawpsicle)."""
+    caps: dict[str, int] = {}
+    associated = coconut.get("associatedCardName") or ""
+    if associated:
+        caps[associated] = 4
+    keys = {name_key(n) for n in caps}
+    for ability in coconut.get("abilities", []):
+        for cap, name in _COPY_RULE_RE.findall(ability.get("effect") or ""):
+            if name_key(name) not in keys:
+                caps[name] = int(cap)
+                keys.add(name_key(name))
+    return caps
+
+
+def strip_associated_copy_rule(effect: str, coconut: dict) -> str:
+    """`effect` without the sentence allowing copies of the associated card,
+    which callers state themselves. Rules naming other cards are kept."""
+    key = name_key(coconut.get("associatedCardName") or "")
+    return _COPY_RULE_RE.sub(
+        lambda m: "" if name_key(m.group(2)) == key else m.group(0), effect or "",
+    ).strip()
+
+
 def ensure_coconut_associated_card(
     picks: list[tuple[dict, int]],
     pool: list[dict],
     associated_full_name: str,
     max_copies_fn: Callable[[dict], int],
+    protected: Iterable[str] = (),
 ) -> list[tuple[dict, int]]:
     """Guarantee the Coconut's associated character lands in the final build
-    with as many copies as `max_copies_fn` allows (normally 4).
+    with as many copies as `max_copies_fn` allows (normally 4), whether the
+    build already holds none or only some of them.
 
     A scoring bonus alone (see `compute_coconut_synergy`'s
     `_COCONUT_ASSOCIATED_BONUS`) isn't reliably enough: an expensive
     associated character competes in `allocate_deck`'s backfill pass on raw
     global score, which structurally favors cheap, efficient cards — the
     same gap `_enforce_all_relation_synergies` closes for Duo Shift above.
-    This mirrors that approach: if the associated card is missing, trim
-    copies from the current globally-weakest pick(s) to make room rather
-    than pushing the deck past its target size. No-ops if the card is
-    already present, isn't in the legal pool at all (e.g. its ink isn't
-    part of this build), or `max_copies_fn` caps it at 0 (e.g.
+    This mirrors that approach: trim copies from the current globally-weakest
+    other pick(s) to make room rather than pushing the deck past its size.
+    No-ops if the card is already at its cap, isn't in the legal pool at all
+    (e.g. its ink isn't part of this build), or is capped at 0 (e.g.
     mode="collection" and zero copies owned).
+
+    Also used for any other card the Coconut allows copies of. `protected`
+    names (the other such cards) are never trimmed to make room.
     """
     if not associated_full_name:
         return picks
-
-    picks_map: dict[str, list] = {}
-    order: list[str] = []
-    for card, qty in picks:
-        fn = card.get("fullName", "")
-        if fn not in picks_map:
-            order.append(fn)
-        picks_map[fn] = [card, qty]
-
-    if associated_full_name in picks_map:
-        return picks
-
-    candidate = next((c for c in pool if c.get("fullName") == associated_full_name), None)
+    key = name_key(associated_full_name)
+    candidate = next((c for c in pool if name_key(c.get("fullName", "")) == key), None)
     if candidate is None:
         return picks
 
-    want = max(0, max_copies_fn(candidate))
-    if want <= 0:
+    picks_map = {c.get("fullName", ""): [c, qty] for c, qty in picks}
+    full_name = candidate.get("fullName", "")
+    have = picks_map[full_name][1] if full_name in picks_map else 0
+    keep = {key, *(name_key(n) for n in protected)}
+    added = _trim_weakest(picks_map, max_copies_fn(candidate) - have, keep)
+    if added <= 0:
         return picks
+    picks_map[full_name] = [candidate, have + added]
+    return [(card, qty) for card, qty in picks_map.values()]
 
-    remaining = want
-    while remaining > 0:
-        weakest_fn = min(
-            (fn for fn in order if picks_map[fn][1] > 0),
+
+def _trim_weakest(picks_map: dict[str, list], copies: int, keep: set[str]) -> int:
+    """Remove up to `copies` copies from the lowest-scoring picks, never from
+    a name key in `keep`. Edits `picks_map` in place and returns how many were removed."""
+    removed = 0
+    while removed < copies:
+        weakest = min(
+            (fn for fn in picks_map if name_key(fn) not in keep),
             key=lambda fn: score_card(picks_map[fn][0]),
             default=None,
         )
-        if weakest_fn is None:
+        if weakest is None:
             break
-        trim = min(remaining, picks_map[weakest_fn][1])
-        picks_map[weakest_fn][1] -= trim
-        if picks_map[weakest_fn][1] <= 0:
-            order.remove(weakest_fn)
-            del picks_map[weakest_fn]
-        remaining -= trim
-
-    added_qty = want - remaining
-    if added_qty > 0:
-        picks_map[associated_full_name] = [candidate, added_qty]
-        order.append(associated_full_name)
-
-    return [(picks_map[fn][0], picks_map[fn][1]) for fn in order if picks_map[fn][1] > 0]
+        trim = min(copies - removed, picks_map[weakest][1])
+        picks_map[weakest][1] -= trim
+        if picks_map[weakest][1] <= 0:
+            del picks_map[weakest]
+        removed += trim
+    return removed
 
 
 def summarize_picks(picks: list[tuple[dict, int]]) -> dict:

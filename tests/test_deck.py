@@ -1,9 +1,12 @@
-"""Tests for deck.py — deck list parsing and analysis (search_card mocked, no network)."""
+"""Tests for deck.py — deck list parsing and analysis (card list mocked, no network)."""
 from __future__ import annotations
 
 from unittest.mock import patch
 
-from lorcana_mcp.deck import parse_deck_list, analyze_deck, combine_deck_lines, what_am_i_missing
+import pytest
+
+from lorcana_mcp.api import build_duels_lookup
+from lorcana_mcp.deck import parse_deck_list, parse_deck_sections, analyze_deck, combine_deck_lines, what_am_i_missing
 
 
 # ── parse_deck_list ─────────────────────────────────────────────────────────────
@@ -30,6 +33,57 @@ class TestParseDeckList:
     def test_uppercase_x(self):
         assert parse_deck_list("3X Mickey Mouse - True Friend") == [(3, "Mickey Mouse - True Friend")]
 
+    @pytest.mark.parametrize("line", [
+        "4xGoofy - Musketeer", "4 x Goofy - Musketeer", "4× Goofy - Musketeer", "4×Goofy - Musketeer",
+        "Goofy - Musketeer x4", "Goofy - Musketeer x 4", "Goofy - Musketeer ×4",
+        "Goofy - Musketeer (4)", "Goofy - Musketeer (x4)", "Goofy - Musketeer [4]",
+        "\ufeff4 Goofy - Musketeer", "\u200b4 Goofy - Musketeer",
+    ])
+    def test_other_quantity_formats(self, line):
+        assert parse_deck_list(line) == [(4, "Goofy - Musketeer")]
+
+    def test_leading_x_of_a_name_is_kept(self):
+        assert parse_deck_list("4 Xerxes") == [(4, "Xerxes")]
+
+    @pytest.mark.parametrize("name", ["99 Puppies", "4*Town - Hottest Band of the Year"])
+    def test_names_starting_with_a_number(self, name):
+        def is_name(text):
+            return text == name
+        assert parse_deck_list(name, is_name) == [(1, name)]
+        for line in (f"4x {name}", f"4 {name}", f"4x{name}", f"{name} x4"):
+            assert parse_deck_list(line, is_name) == [(4, name)]
+
+    def test_section_headers_skipped(self):
+        text = "Characters (24)\n4x Goofy - Musketeer\nActions & Songs:\n2x Dragon Fire\nTotal: 60 cards\n24 Characters"
+        assert parse_deck_list(text) == [(4, "Goofy - Musketeer"), (2, "Dragon Fire")]
+
+    @pytest.mark.parametrize("line", [
+        "4 {} [WHI] 133", "4 {} [Whispers in the Well]", "4 {} (WHI) 133", "4x {} (P3) 57/204",
+        "{} [WHI] 133 x4", "{} x4 (WHI) 133", "4 {} # maybe 3", "4 {} // 2 from a friend",
+        "4 {} (WHI) 133 # note",
+    ])
+    @pytest.mark.parametrize("name", ["Dragon Fire", "99 Puppies", "4*Town - Made by the Vine"])
+    def test_set_tags_and_trailing_notes_dropped(self, line, name):
+        assert parse_deck_list(line.format(name), lambda text: text == name) == [(4, name)]
+
+    def test_bracketed_quantity_with_a_suffix_blind_name_check(self):
+        # is_card_name ignores a trailing "(...)", which must not hide the 4.
+        def is_name(text):
+            return text in ("Dragon Fire", "Dragon Fire (4)")
+        assert parse_deck_list("Dragon Fire (4)", is_name) == [(4, "Dragon Fire")]
+
+    def test_zero_copies_skipped(self):
+        assert parse_deck_list("0x Dragon Fire\n1x Smash") == [(1, "Smash")]
+
+    def test_unknown_line_starting_with_card_is_kept(self):
+        assert parse_deck_list("2 Card 45\nCard 46") == [(2, "Card 45"), (1, "Card 46")]
+
+    def test_sideboard_kept_apart_until_a_main_deck_header(self):
+        text = "4 Dragon Fire\nSideboard (3)\n3 Break\nMaybeboard:\n2 Smash\nMain deck\n1 Goofy"
+        main, side = parse_deck_sections(text)
+        assert main == parse_deck_list(text) == [(4, "Dragon Fire"), (1, "Goofy")]
+        assert side == [(3, "Break"), (2, "Smash")]
+
     def test_empty_text(self):
         assert parse_deck_list("") == []
 
@@ -51,19 +105,25 @@ def _card(name, cost, ctype, inkwell, colors, lore=0, strength=0, willpower=0, s
     }
 
 
+@pytest.fixture
+def use_cards():
+    """use_cards(card, ...) makes those the whole card pool; returns the mock."""
+    with patch("lorcana_mcp.api.fetch_lorcana_json") as fetch:
+        def _use(*cards):
+            fetch.return_value = list(cards)
+            return fetch
+        yield _use
+
+
 class TestAnalyzeDeck:
     def test_empty_deck(self):
         result = analyze_deck("")
         assert result["total_cards"] == 0
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_basic_curve_and_composition(self, mock_search):
-        cards = {
-            "goofy": _card("Goofy - Musketeer", 2, "Character", True, ["Steel"], lore=1),
-            "elsa": _card("Elsa - Spirit of Winter", 8, "Character", False, ["Amethyst"], lore=3),
-        }
-        mock_search.side_effect = lambda name, set_name="": (
-            cards["goofy"] if "goofy" in name.lower() else cards["elsa"]
+    def test_basic_curve_and_composition(self, use_cards):
+        use_cards(
+            _card("Goofy - Musketeer", 2, "Character", True, ["Steel"], lore=1),
+            _card("Elsa - Spirit of Winter", 8, "Character", False, ["Amethyst"], lore=3),
         )
         result = analyze_deck("4x Goofy - Musketeer\n2x Elsa - Spirit of Winter")
 
@@ -76,69 +136,132 @@ class TestAnalyzeDeck:
         assert result["color_counts"] == {"Steel": 4, "Amethyst": 2}
         assert result["lore_per_turn"] == 4 * 1 + 2 * 3
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_dual_ink_card_tracked_as_combined_key(self, mock_search):
-        mock_search.return_value = _card("Rhino - Motivational Speaker", 3, "Character", True, ["Amber", "Steel"])
+    def test_dual_ink_card_tracked_as_combined_key(self, use_cards):
+        use_cards(_card("Rhino - Motivational Speaker", 3, "Character", True, ["Amber", "Steel"]))
         result = analyze_deck("4x Rhino - Motivational Speaker")
         assert result["color_counts"] == {"Amber/Steel": 4}
         assert result["legality"]["ink_colors_used"] == ["Amber", "Steel"]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_banned_card_flagged(self, mock_search):
-        mock_search.return_value = _card("My Adventure Book", 2, "Item", True, ["Amber"])
+    def test_banned_card_flagged(self, use_cards):
+        use_cards(_card("My Adventure Book", 2, "Item", True, ["Amber"]))
         result = analyze_deck("4x My Adventure Book")
         assert result["legality"]["no_banned_cards"] is False
         assert result["legality"]["banned_cards"] == ["My Adventure Book"]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_no_banned_cards_passes(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
+    def test_no_banned_cards_passes(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
         result = analyze_deck("4x Goofy - Musketeer")
         assert result["legality"]["no_banned_cards"] is True
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_song_type_display(self, mock_search):
-        mock_search.return_value = _card("Be Our Guest", 5, "Action", True, ["Amber"], subtypes=["Song"])
+    def test_song_type_display(self, use_cards):
+        use_cards(_card("Be Our Guest", 5, "Action", True, ["Amber"], subtypes=["Song"]))
         result = analyze_deck("4x Be Our Guest")
         assert result["type_counts"] == {"Action - Song": 4}
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_unresolved_card_flagged(self, mock_search):
-        mock_search.return_value = None
+    def test_unresolved_card_flagged(self, use_cards):
+        use_cards()
         result = analyze_deck("4x Totally Fake Card")
-        assert result["unresolved"] == [{"name": "Totally Fake Card", "qty": 4}]
-        assert result["total_cards"] == 4
+        assert result["unresolved"] == [{"name": "Totally Fake Card", "qty": 4, "suggestions": []}]
+        assert result["total_cards"] == 0
+        assert result["unresolved_cards"] == 4
         assert result["curve"] == {"1-2": 0, "3-4": 0, "5-6": 0, "7+": 0}
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_over_4_copies_flagged(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
+    def test_over_4_copies_flagged(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
         result = analyze_deck("5x Goofy - Musketeer")
         assert result["legality"]["max_4_copies"] is False
         assert result["legality"]["over_limit_cards"] == [("Goofy - Musketeer", 5)]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_duplicate_lines_combined(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
+    def test_duplicate_lines_combined(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
         result = analyze_deck("2x Goofy - Musketeer\n2x Goofy - Musketeer")
         assert result["unique_cards"] == 1
         assert result["total_cards"] == 4
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_three_ink_colors_fails_legality(self, mock_search):
-        cards = {
-            "a": _card("A", 1, "Character", True, ["Amber"]),
-            "b": _card("B", 1, "Character", True, ["Ruby"]),
-            "c": _card("C", 1, "Character", True, ["Sapphire"]),
-        }
-        mock_search.side_effect = lambda name, set_name="": cards[name.lower()]
+    def test_three_ink_colors_fails_legality(self, use_cards):
+        use_cards(
+            _card("A", 1, "Character", True, ["Amber"]),
+            _card("B", 1, "Character", True, ["Ruby"]),
+            _card("C", 1, "Character", True, ["Sapphire"]),
+        )
         result = analyze_deck("4x A\n4x B\n4x C")
         assert result["legality"]["two_ink_colors_or_fewer"] is False
         assert result["legality"]["ink_colors_used"] == ["Amber", "Ruby", "Sapphire"]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_60_card_minimum(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
+    def test_copy_limit_counts_every_spelling_of_a_card(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = analyze_deck("4x Goofy - Musketeer\n4x Goofy Musketeer")
+        assert result["unique_cards"] == 1
+        assert result["legality"]["over_limit_cards"] == [("Goofy - Musketeer", 8)]
+
+    def test_copy_limit_uses_the_cards_own_limit(self, use_cards):
+        use_cards(
+            {**_card("The Glass Slipper", 2, "Item", True, ["Sapphire"]), "maxCopiesInDeck": 2},
+            {**_card("Dalmatian Puppy - Tail Wagger", 2, "Character", True, ["Amber"]), "maxCopiesInDeck": 99},
+            {**_card("Microbots", 2, "Item", True, ["Sapphire"]), "maxCopiesInDeck": None},
+        )
+        result = analyze_deck("3x The Glass Slipper\n20x Dalmatian Puppy - Tail Wagger\n20x Microbots")
+        assert result["legality"]["over_limit_cards"] == [("The Glass Slipper", 3)]
+
+    def test_similar_name_is_never_substituted(self, use_cards):
+        use_cards(
+            {**_card("Elsa - Ice Artisan", 6, "Character", True, ["Ruby"]), "name": "Elsa"},
+            {**_card("Elsa - Snow Queen", 3, "Character", True, ["Amethyst"]), "name": "Elsa"},
+            {**_card("Mirage - Super Recruiter", 3, "Character", True, ["Amber"]), "name": "Mirage"},
+        )
+        result = analyze_deck("4x Zorp Elsa\n4x Elsa\n4x Elsa - Snow Quen\n4x Mirage")
+        assert [e["name"] for e in result["entries"]] == ["Mirage - Super Recruiter"]
+        assert [u["name"] for u in result["unresolved"]] == ["Zorp Elsa", "Elsa", "Elsa - Snow Quen"]
+        assert set(result["unresolved"][1]["suggestions"]) == {"Elsa - Ice Artisan", "Elsa - Snow Queen"}
+        assert result["unresolved"][2]["suggestions"] == ["Elsa - Snow Queen"]
+
+    def test_core_legality_states(self, use_cards):
+        use_cards(
+            _card("Legal", 2, "Item", True, ["Steel"]),
+            _card("Rotated", 2, "Item", True, ["Steel"]),
+            _card("Brand New", 2, "Item", True, ["Steel"]),
+        )
+        duels = build_duels_lookup([
+            {"id": "9-1", "fullName": "Legal", "legality": ["core"]},
+            {"id": "1-1", "fullName": "Rotated", "legality": ["infinity"]},
+        ])
+        assert analyze_deck("4x Legal", duels)["legality"]["core_legal"] is True
+        rotated = analyze_deck("4x Legal\n4x Rotated", duels)["legality"]
+        assert rotated["core_legal"] is False and rotated["not_core_legal"] == ["Rotated"]
+        new = analyze_deck("4x Brand New", duels)["legality"]
+        assert new["core_legal"] is None and new["core_unknown"] == ["Brand New"]
+        assert analyze_deck("4x Legal")["legality"]["core_checked"] is False
+
+    @pytest.mark.parametrize("deck", ["4x Legal\n4x Not A Card", "★"])
+    def test_unrecognized_lines_never_give_a_pass(self, use_cards, deck):
+        use_cards(_card("Legal", 2, "Item", True, ["Steel"]))
+        duels = build_duels_lookup([{"id": "9-1", "fullName": "Legal", "legality": ["core"]}])
+        legality = analyze_deck(deck, duels)["legality"]
+        for check in ("core_legal", "max_4_copies", "two_ink_colors_or_fewer", "no_banned_cards"):
+            assert legality[check] is None, check
+
+    def test_known_failure_wins_over_unrecognized_lines(self, use_cards):
+        use_cards(_card("My Adventure Book", 2, "Item", True, ["Amber"]))
+        duels = build_duels_lookup([{"id": "9-1", "fullName": "My Adventure Book", "legality": ["core"]}])
+        legality = analyze_deck("5x My Adventure Book\n1x Not A Card", duels)["legality"]
+        for check in ("core_legal", "max_4_copies", "no_banned_cards"):
+            assert legality[check] is False, check
+
+    def test_unrecognized_lines_do_not_count_toward_60(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        def minimum(deck):
+            return analyze_deck(deck)["legality"]["min_60_cards"]
+        assert minimum("My Deck\n59 Goofy - Musketeer") is None
+        assert minimum("My Deck\n60 Goofy - Musketeer") is True
+        assert minimum("My Deck\n40 Goofy - Musketeer") is False
+
+    def test_sideboard_left_out_and_counted(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = analyze_deck("4 Goofy - Musketeer\nSideboard\n2 Goofy - Musketeer")
+        assert (result["total_cards"], result["sideboard_cards"]) == (4, 2)
+
+    def test_60_card_minimum(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
         result = analyze_deck("4x Goofy - Musketeer")
         assert result["legality"]["min_60_cards"] is False
 
@@ -163,46 +286,40 @@ class TestCombineDeckLines:
 # ── what_am_i_missing ───────────────────────────────────────────────────────────
 
 class TestWhatAmIMissing:
-    @patch("lorcana_mcp.deck.search_card")
-    def test_fully_owned_card_has_zero_missing(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
-        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy - musketeer": 4})
+    def test_fully_owned_card_has_zero_missing(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy musketeer": 4})
         assert result["entries"] == [{"name": "Goofy - Musketeer", "needed": 4, "owned": 4, "missing": 0}]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_owned_more_than_needed_still_zero_missing(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
-        result = what_am_i_missing("2x Goofy - Musketeer", {"goofy - musketeer": 6})
+    def test_owned_more_than_needed_still_zero_missing(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = what_am_i_missing("2x Goofy - Musketeer", {"goofy musketeer": 6})
         assert result["entries"][0]["missing"] == 0
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_partially_owned_reports_missing_count(self, mock_search):
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
-        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy - musketeer": 1})
+    def test_partially_owned_reports_missing_count(self, use_cards):
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = what_am_i_missing("4x Goofy - Musketeer", {"goofy musketeer": 1})
         assert result["entries"][0] == {"name": "Goofy - Musketeer", "needed": 4, "owned": 1, "missing": 3}
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_not_owned_at_all(self, mock_search):
-        mock_search.return_value = _card("Elsa - Spirit of Winter", 8, "Character", False, ["Amethyst"])
+    def test_not_owned_at_all(self, use_cards):
+        use_cards(_card("Elsa - Spirit of Winter", 8, "Character", False, ["Amethyst"]))
         result = what_am_i_missing("2x Elsa - Spirit of Winter", {})
         assert result["entries"][0] == {"name": "Elsa - Spirit of Winter", "needed": 2, "owned": 0, "missing": 2}
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_unresolved_card_flagged_separately(self, mock_search):
-        mock_search.return_value = None
+    def test_unresolved_card_flagged_separately(self, use_cards):
+        use_cards()
         result = what_am_i_missing("3x Totally Fake Card", {})
         assert result["entries"] == []
-        assert result["unresolved"] == [{"name": "Totally Fake Card", "qty": 3}]
+        assert result["unresolved"] == [{"name": "Totally Fake Card", "qty": 3, "suggestions": []}]
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_owned_lookup_uses_resolved_full_name_not_raw_query(self, mock_search):
+    def test_owned_lookup_uses_resolved_full_name_not_raw_query(self, use_cards):
         # user typed an informal name, but ownership must match the resolved fullName
-        mock_search.return_value = _card("Goofy - Musketeer", 2, "Character", True, ["Steel"])
-        result = what_am_i_missing("4x goofy musketeer", {"goofy - musketeer": 4})
+        use_cards(_card("Goofy - Musketeer", 2, "Character", True, ["Steel"]))
+        result = what_am_i_missing("4x goofy musketeer", {"goofy musketeer": 4})
         assert result["entries"][0]["owned"] == 4
 
-    @patch("lorcana_mcp.deck.search_card")
-    def test_empty_deck_list(self, mock_search):
+    def test_empty_deck_list(self, use_cards):
+        fetch = use_cards()
         result = what_am_i_missing("", {})
-        assert result == {"entries": [], "unresolved": []}
-        mock_search.assert_not_called()
+        assert result == {"entries": [], "unresolved": [], "sideboard_cards": 0}
+        fetch.assert_not_called()

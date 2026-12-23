@@ -1,22 +1,22 @@
 from __future__ import annotations
 
 import csv
-import re
 from collections import Counter
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
 from mcp.server.fastmcp import FastMCP
 
 from .api import (
-    search_card, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
-    fetch_duels_ink, build_duels_lookup, DUELS_FORMAT_LABELS, lj_card_format_legal,
+    match_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
+    fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
+    DUELS_FORMAT_LABELS, lj_card_format_legal,
     fetch_lorcana_json, fetch_lorcana_sets, filter_cards, filter_by_format,
     _card_colors, resolve_card as _resolve_card,
-    singer_value, is_song, find_song_singers, is_quest_set, is_quest_only_row,
+    singer_value, is_song, find_song_singers, is_quest_only_row,
     fetch_format_coconut_cards, resolve_coconut_card,
     is_banned, banned_formats, card_full_name, BAN_LIST_DATE,
 )
-from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv, _num_int
-from .names import name_key
+from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .pricing import (
     SOURCE as PRICE_SOURCE, Printing, load_price_book, outage_notes, price_notes,
     printing_lines, saved_printing,
@@ -26,6 +26,7 @@ from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
     resolve_theme, compute_theme_synergy, best_theme_ink_pair, is_theme_member, is_theme_payoff,
     compute_shift_synergy, compute_coconut_synergy, ensure_coconut_associated_card,
+    coconut_copy_caps, strip_associated_copy_rule, printed_copy_limit,
 )
 from .sealed import (
     INK_COLORS as SEALED_INKS, SEALED_DECK_SIZE, resolve_pool as resolve_sealed_pool,
@@ -33,6 +34,7 @@ from .sealed import (
     _color_subset_ok as _sealed_subset,
 )
 from .meta import format_meta_snapshot
+from .names import name_key, strip_promo_suffix
 from .update_check import startup_stderr_notice, get_meta_notice
 
 mcp = FastMCP(
@@ -41,6 +43,7 @@ mcp = FastMCP(
         "Use these tools to enrich Disney Lorcana TCG collection exports from TCGPlayer, "
         "look up individual card data, resolve an informal/misspelled card name, "
         "search the full card pool by filters, find characters that can sing a given song, "
+        "compare every printing of a card side by side (list_printings), "
         "filter a collection by play format, "
         "audit an enriched collection for stale or wrong card data, "
         "analyze a deck list for curve, composition, and format legality, "
@@ -57,11 +60,25 @@ mcp = FastMCP(
     ),
 )
 
-_PROMO_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
+
+def _set_server_version(server: FastMCP) -> None:
+    """Report this package's version instead of the MCP SDK's. FastMCP has no
+    public setting for it, so a change to the private attribute or a checkout
+    that isn't installed just leaves the default."""
+    try:
+        server._mcp_server.version = _pkg_version("lorcana-mcp")
+    except (AttributeError, PackageNotFoundError):
+        pass
+
+
+_set_server_version(mcp)
 
 
 def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Printing]]:
-    """Product Name (promo suffix stripped, lowercased) -> (owned qty, cheapest saved printing).
+    """(owned quantity, cheapest saved printing), each by card_key(Product Name).
+
+    card_key ignores accents, punctuation and spacing, so TCGPlayer's "Hector"
+    counts for LorcanaJSON's "Héctor". Look both up with card_key too.
 
     The printing carries the CSV's own TCG Market Price, a fallback for when
     TCGplayer prices are unavailable (see pricing.saved_printing).
@@ -74,10 +91,10 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Print
             # never owned for deck building; player-deck reprints count.
             if is_quest_only_row(row):
                 continue
-            name = _PROMO_SUFFIX_RE.sub("", row.get("Product Name", "")).strip()
+            name = strip_promo_suffix(row.get("Product Name", ""))
             if not name:
                 continue
-            key = name.lower()
+            key = card_key(name)
 
             try:
                 qty = int(float(row.get("Add to Quantity", "0") or "0"))
@@ -94,7 +111,7 @@ def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Print
 
 
 def _load_owned_counts(csv_path: str) -> dict[str, int]:
-    """Product Name (promo suffix stripped) -> total owned quantity."""
+    """card_key(Product Name) -> total owned quantity."""
     return _load_collection_csv(csv_path)[0]
 
 
@@ -105,19 +122,19 @@ def _price_missing_entries(entries: list[dict], owned_prices: dict[str, Printing
 
     Order-preserving: `entries` in the result adds `printing`, `unit_price`,
     `line_cost` (None if unpriced) and `is_saved` (True for a price from the
-    collection file). `priced`/`unpriced` are subsets for summary counts.
+    collection file). `owned_prices` is keyed by card_key, as
+    _load_collection_csv returns it. `priced`/`unpriced` are subsets for summary counts.
     """
     book = None
     try:
         book = load_price_book(fetch_lorcana_json())
     except Exception:
         pass
-    saved = {name_key(name): printing for name, printing in owned_prices.items()}
 
     priced_entries: list[dict] = []
     for e in entries:
         live = book.cheapest(e["name"]) if book else None
-        printing = live or saved.get(name_key(e["name"]))
+        printing = live or owned_prices.get(card_key(e["name"]))
         priced_entries.append({
             **e, "printing": printing, "is_saved": live is None and printing is not None,
             "unit_price": printing.price if printing else None,
@@ -350,6 +367,8 @@ def _format_card_detail(card: dict) -> str:
             "**BANNED** in: " + ", ".join(_ban_format_label(f) for f in bans)
             + f" (official ban list as of {BAN_LIST_DATE})"
         )
+    if is_quest_only_card(card):
+        lines.append("Legal in: no format (Illumineer's Quest co-op card)")
     if duels_card:
         legality = [f for f in duels_card.get("legality", []) if f not in bans]
         if legality:
@@ -377,29 +396,25 @@ def _format_card_detail(card: dict) -> str:
 @mcp.tool()
 def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
     """
-    Look up one specific, already-known Lorcana card by (near-)exact name and
-    return its full stats, abilities, and format legality in one call.
+    Look up one specific, already-known Lorcana card by name and return its
+    full stats, abilities, and format legality in one call.
 
-    Behavior: tries an exact name match against LorcanaJSON first, then falls
-    back to a plain substring match — this is simple matching, not fuzzy
-    scoring. If the same card name exists across multiple sets/printings and
-    `set_name` isn't given, it silently returns the most recent printing
-    rather than listing the alternatives (Enchanted/Epic/promo variants are
-    gameplay-identical to the base card either way, so this rarely matters
-    for stats — but a specific older printing's card ID/legality nuance won't
-    surface without `set_name`). Card data (LorcanaJSON + duels.ink) is
-    fetched live and cached on disk for 24h — see `lorcana-mcp cache stats` /
-    `cache clear` if you suspect stale data right after a new set drops.
+    Matching, in order (case, accents and punctuation never matter):
+      1. The exact full name ("Mirage - Super Recruiter").
+      2. An exact character name ("Mirage"). If that character has several
+         cards, returns the newest and says how many others exist.
+      3. A confident close match ("goofy musketer"), labelled as such.
+    Anything else returns "No card found" with up to 3 suggestions.
 
-    Usage guidelines: reach for this first when you already have a specific
-    printed card name (even with the subtitle omitted, e.g. "Mirage") — it's
-    the cheapest, most precise lookup. If it returns "no card found" for a
-    name you're unsure is spelled/formatted correctly (informal phrasing,
-    missing dashes, a likely typo, or a bare first name meant to cover several
-    printings), retry with `resolve_card` instead, which fuzzy-matches and
-    will disambiguate multiple candidates rather than failing outright. For
-    browsing/filtering many cards by criteria instead of one known name, use
-    `search_cards`.
+    If the card was printed more than once, this shows the newest regular
+    printing unless `set_name` picks another (all printings play the same;
+    use `list_printings` to compare them). Card data (LorcanaJSON + duels.ink)
+    is fetched live and cached on disk for 24h — see `lorcana-mcp cache stats`
+    / `cache clear` if you suspect stale data right after a new set drops.
+
+    Usage guidelines: reach for this first when you have a printed card name.
+    For vague or partial names, `resolve_card` lists the candidates to choose
+    from. To browse many cards by criteria, use `search_cards`.
 
     Format Coconut cards (the multiplayer beta's always-on "commander" cards)
     live in a separate pool. Pass format="coconut" to look one up: it returns
@@ -428,10 +443,22 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
                     + _coconut_card_menu(pool))
         return _format_coconut_detail(coconut)
 
-    card = search_card(name, set_name)
+    match = match_card(name, set_name)
+    card = match.card
     if not card:
-        return f'No card found matching "{name}"' + (f' in set "{set_name}"' if set_name else "") + "."
+        return (f'No card found matching "{name}"'
+                + (f' in set "{set_name}"' if set_name else "") + "."
+                + _did_you_mean([card_full_name(c) for c in match.suggestions]))
     out = _format_card_detail(card)
+    if match.kind == "fuzzy":
+        out = _close_match_note(name) + out
+    others = len(match.versions) - 1
+    if others > 0:
+        out += (
+            f"\n\n_This is the newest {card.get('name')}. {others} other "
+            f"{'version exists' if others == 1 else 'versions exist'}; "
+            f"list_printings(\"{card.get('name')}\") shows them all._"
+        )
     twin = _coconut_name_twin(card_full_name(card))
     if twin:
         out += (
@@ -440,6 +467,16 @@ def lookup_card(name: str, set_name: str = "", format: str = "") -> str:
             "lookup_card(name, format=\"coconut\") for the Coconut version._"
         )
     return out
+
+
+def _close_match_note(name: str) -> str:
+    """Printed above an answer about a card whose name isn't what was typed."""
+    return f'_No card is named exactly "{name}". This is the closest match._\n\n'
+
+
+def _did_you_mean(names: list[str]) -> str:
+    """A " Did you mean: A; B?" sentence for these card names, or "" if none."""
+    return f" Did you mean: {'; '.join(names)}?" if names else ""
 
 
 def _coconut_display_name(c: dict) -> str:
@@ -454,15 +491,11 @@ def _coconut_name_twin(full_name: str) -> dict | None:
         pool = fetch_format_coconut_cards()
     except Exception:
         return None
-    key = _norm_name(full_name)
+    key = name_key(full_name)
     for c in pool:
-        if _norm_name(_coconut_display_name(c)) == key:
+        if name_key(_coconut_display_name(c)) == key:
             return c
     return None
-
-
-def _norm_name(n: str) -> str:
-    return " ".join(n.replace("\u2013", "-").replace('"', "").split()).casefold()
 
 
 def _format_coconut_detail(c: dict) -> str:
@@ -476,16 +509,15 @@ def _format_coconut_detail(c: dict) -> str:
     lines.append("")
     lines.append("**Abilities:**")
     for ab in c.get("abilities", []):
-        eff = (ab.get("effect") or ab.get("fullText") or "").strip()
-        if eff.lower().startswith("you can have up to 4 copies"):
-            continue
+        eff = strip_associated_copy_rule(ab.get("effect") or ab.get("fullText") or "", c)
         if eff:
             lines.append(f"- {eff}")
     lines.append("")
     lines.append(
         "Coconut cards are never played: the card sits outside your deck as a passive "
-        "ability for the whole game. Deck rules: up to 3 inks (one must match), 60+ "
-        "cards, singleton except the associated character, first to 25 lore. "
+        "ability for the whole game. Deck rules: up to 3 inks (including the card's "
+        "own), 60+ cards, singleton except the associated character and any card an ability "
+        "names, first to 25 lore. "
         "Format Coconut is in open beta, so abilities can change."
     )
     img = (c.get("images") or {}).get("full")
@@ -499,14 +531,16 @@ def resolve_card(name: str, set_name: str = "") -> str:
     """
     Resolve an informal, misspelled, or subtitle-less card name to specific card(s).
 
-    Unlike lookup_card's simple substring match, this tokenizes the query and
-    scores it against every card's name and subtitle, tolerating missing
-    dashes ("goofy musketeer"), missing subtitles ("Elsa" — which returns all
-    her versions), word order, and minor typos ("musketer"). Use this when
-    lookup_card fails or when you're not sure of a card's exact printed name.
+    An exact card name always resolves to that card. Otherwise this scores the
+    query against every card's name and subtitle, tolerating missing subtitles
+    ("Elsa", which lists her newest versions), word order, and minor typos
+    ("musketer"). Unlike lookup_card, which picks the newest version of a bare
+    character name, this lists the choices. Use it when you're not sure which
+    card is meant.
 
     Returns one of three shapes:
-      - A single confident match: full card detail (same as lookup_card).
+      - A single exact or confident match: full card detail (same as
+        lookup_card), with a note on top if the name wasn't exact.
       - Multiple plausible matches: a ranked top-3 list with confidence scores,
         for you to disambiguate (e.g. "Pete" with no further qualifier, or a
         bare character name matching several printings).
@@ -522,7 +556,8 @@ def resolve_card(name: str, set_name: str = "") -> str:
         return f'No card found matching "{name}"' + (f' in set "{set_name}"' if set_name else "") + "."
 
     if result["match_type"] == "resolved":
-        return _format_card_detail(result["candidates"][0][1])
+        note = _close_match_note(name) if result.get("close_match") else ""
+        return note + _format_card_detail(result["candidates"][0][1])
 
     lines = [f'Multiple cards could match "{name}" — did you mean one of these?\n']
     for score, card in result["candidates"]:
@@ -545,20 +580,54 @@ def _number_int(card: dict) -> int:
         return 10_000
 
 
+def _printings_by_set(entries: list[dict]) -> dict[str, list[dict]]:
+    """One card's printings keyed by the set they belong to, newest set first
+    and promos last, each sorted by number."""
+    def order(c: dict) -> tuple:
+        code = str(c.get("setCode"))
+        recency = int(code) if code.isdigit() else -1
+        return bool(c.get("promoGrouping")), -recency, code, _number_int(c)
+
+    by_set: dict[str, list[dict]] = {}
+    for c in sorted(entries, key=order):
+        code = str(c.get("setCode"))
+        label = LJCODE_TO_SETNAME.get(code, f"Set {code}")
+        if c.get("promoGrouping"):
+            label = f"{label} promo"
+        by_set.setdefault(label, []).append(c)
+    return by_set
+
+
+def _printings_cells(by_set: dict[str, list[dict]]) -> tuple[str, str]:
+    """The Set and Printings cells of a list_printings row. With several sets,
+    each number is listed under its own set's name."""
+    def numbers(cards: list[dict]) -> str:
+        return ", ".join(
+            f"#{c.get('number')}/{c['promoGrouping']}" if c.get("promoGrouping")
+            else f"#{c.get('number')} {c.get('rarity', '?')}"
+            for c in cards
+        )
+
+    if len(by_set) == 1:
+        (label, cards), = by_set.items()
+        return label, numbers(cards)
+    return "; ".join(by_set), "; ".join(f"{label}: {numbers(cards)}" for label, cards in by_set.items())
+
+
 @mcp.tool()
 def list_printings(name: str, fmt: str = "") -> str:
     """
     List every printed version of a Lorcana card — or every card sharing a
-    character name — side by side: each one's set, card number(s), cost,
-    stats, rarity, per-format legality, and its cheapest printing on
-    TCGplayer (price, set, number and finish). For a single card it also
+    character name — side by side: the set, number and rarity of each
+    printing, plus cost, stats, per-format legality, and its cheapest printing
+    on TCGplayer (price, set, number and finish). For a single card it also
     lists the price of every printing and finish.
 
     Reach for this whenever the answer depends on *which* printing:
     "is any Milo Thatch legal in Core?", "which Elsa is cheapest?", "did this
     card ever get an Enchanted?", "what's the current-set version vs. the
-    rotated-out one?". `lookup_card` silently collapses to just the newest
-    printing; this shows them all.
+    rotated-out one?". `lookup_card` shows just the newest printing; this
+    shows them all.
 
     Matching, in order: exact full name ("Elsa - Spirit of Winter"); exact
     character name ("Elsa" → every distinct Elsa card); full-name substring;
@@ -566,6 +635,10 @@ def list_printings(name: str, fmt: str = "") -> str:
     name lists that one card's base + Enchanted/Epic printings. Enchanted and
     Epic printings are gameplay-identical to the base — they only change the
     number, rarity, and price, which is exactly what this tool compares.
+
+    Legality is per card, not per printing: an old printing or a promo is legal
+    if any printing with the same name is. Illumineer's Quest co-op cards are
+    never legal.
 
     `fmt` (optional): one of core, infinity, core_ja, core_zh, poorcana,
     coconut. When given, adds a legality column for just that format and lists
@@ -582,27 +655,31 @@ def list_printings(name: str, fmt: str = "") -> str:
     except Exception as e:
         return f"Failed to fetch card data: {e}"
 
-    q = name.strip().lower()
+    q = card_key(name)
     if not q:
         return "Give a card name or a character name."
 
-    matches = [c for c in lj_cards if c.get("fullName", "").lower() == q]
+    matches = [c for c in lj_cards if card_key(card_full_name(c)) == q]
     scope = "full"
     if not matches:
-        matches = [c for c in lj_cards if (c.get("name") or "").lower() == q]
+        matches = [c for c in lj_cards if card_key(c.get("name") or "") == q]
         scope = "character"
     if not matches:
-        matches = [c for c in lj_cards if q in c.get("fullName", "").lower()]
+        matches = [c for c in lj_cards if q in card_key(card_full_name(c))]
         scope = "substring"
+    note = ""
     if not matches:
         res = _resolve_card(name)
         if res["match_type"] == "not_found":
             return f'No card found matching "{name}".'
         if res["match_type"] == "resolved":
             resolved = res["candidates"][0][1]
-            char = (resolved.get("name") or "").lower()
-            matches = [c for c in lj_cards if (c.get("name") or "").lower() == char]
+            char = card_key(resolved.get("name") or "")
+            matches = [c for c in lj_cards if card_key(c.get("name") or "") == char]
             scope = "character"
+            if res.get("close_match"):
+                note = _close_match_note(name)
+                name = resolved.get("name") or name
         else:
             lines = [f'"{name}" is ambiguous — did you mean one of these? '
                      f"Call list_printings again with a full name:\n"]
@@ -625,33 +702,33 @@ def list_printings(name: str, fmt: str = "") -> str:
     except Exception:
         price_book = None
 
-    # group the matched entries by fullName (base + Enchanted/Epic share it)
+    # group the matched entries by card (reprints, Enchanted/Epic and promos share a name)
     groups: dict[str, list[dict]] = {}
     for c in matches:
-        groups.setdefault(c.get("fullName", "—"), []).append(c)
+        groups.setdefault(card_key(card_full_name(c)), []).append(c)
 
     rows = []
-    for full_name, entries in groups.items():
-        entries.sort(key=_number_int)
-        base = entries[0]
+    for entries in groups.values():
+        by_set = _printings_by_set(entries)
+        # The newest set's lowest number stands for the card.
+        base = next(iter(by_set.values()))[0]
+        full_name = card_full_name(base)
         set_code = str(base.get("setCode"))
-        set_display = LJCODE_TO_SETNAME.get(set_code, f"Set {set_code}")
-        printings = ", ".join(
-            f"#{e.get('number')} {e.get('rarity', '?')}" for e in entries
-        )
+        set_display, printings = _printings_cells(by_set)
         stat_vals = [base.get("strength"), base.get("willpower"), base.get("lore")]
         stats = "/".join(str(v) if v is not None else "—" for v in stat_vals) \
             if any(v is not None for v in stat_vals) else "—"
 
-        duels_card = duels_lookup.get((set_code, _number_int(base)))
-        legality = [f for f in (duels_card or {}).get("legality", [])
-                    if not is_banned(full_name, f)]
-        legal_str = ", ".join(DUELS_FORMAT_LABELS.get(f, f) for f in legality) or (
-            "—" if duels_card else "?"
-        )
+        formats = set() if is_quest_only_card(base) else legal_formats(base, duels_lookup)
+        legal_str = ", ".join(
+            label for f, label in DUELS_FORMAT_LABELS.items()
+            if f in (formats or ()) and not is_banned(full_name, f)
+        ) or ("?" if formats is None else "—")
         fmt_ok = ""
         if fmt:
-            fmt_ok = "✓" if lj_card_format_legal(base, fmt, duels_lookup) else "✗"
+            legal = any(lj_card_format_legal(e, fmt, duels_lookup) for e in entries)
+            unknown = formats is None and fmt in DUELS_FORMAT_LABELS and not is_banned(full_name, fmt)
+            fmt_ok = "✓" if legal else "?" if unknown else "✗"
 
         cheapest = price_book.cheapest(full_name) if price_book else None
         price_str = f"${cheapest.price:.2f} ({cheapest.label})" if cheapest else "—"
@@ -679,7 +756,7 @@ def list_printings(name: str, fmt: str = "") -> str:
     else:
         header = f"**{name} — {len(groups)} card(s), {total_printings} printing(s)**"
 
-    out = [header, ""]
+    out = [note + header, ""]
     any_price = any(r["price"] != "—" for r in rows)
     fmt_col = f" {DUELS_FORMAT_LABELS.get(fmt, fmt)}? |" if fmt else ""
     fmt_sep = " --- |" if fmt else ""
@@ -761,7 +838,8 @@ def search_cards(
         cost_min: Minimum ink cost, inclusive. Pass -1 (default) for no minimum.
         cost_max: Maximum ink cost, inclusive. Pass -1 (default) for no maximum.
         keyword: Keyword ability name, e.g. "Evasive", "Rush", "Bodyguard", "Shift".
-        ability_text: Substring to search for in full ability text (case-insensitive).
+        ability_text: Phrase to search for in full ability text (ignores case, line
+                      breaks and extra spaces).
         subtype: Subtype/classification, e.g. "Toy", "Hero", "Villain", "Princess".
         offset: Pagination offset, 0-based.
         limit: Max results in this page (default 25, capped at 200).
@@ -885,6 +963,8 @@ def find_song_synergies(
     if song_name and cost >= 0:
         return "Provide either song_name or cost, not both."
 
+    note = ""
+
     if song_name:
         result = _resolve_card(song_name)
         if result["match_type"] == "not_found":
@@ -901,6 +981,8 @@ def find_song_synergies(
             return f'"{song_card.get("fullName")}" is not a Song card.'
         song_cost = song_card.get("cost")
         song_display = song_card.get("fullName", song_name)
+        if result.get("close_match"):
+            note = _close_match_note(song_name)
     elif cost >= 0:
         song_cost = cost
         song_display = f"cost {cost}"
@@ -918,7 +1000,7 @@ def find_song_synergies(
     matches = find_song_singers(song_cost, lj_cards, colors=color_list or None)
 
     if not matches:
-        return f"No characters can sing a song costing {song_cost}."
+        return f"{note}No characters can sing a song costing {song_cost}."
 
     owned = _load_owned_counts(collection_csv) if collection_csv else None
 
@@ -932,7 +1014,7 @@ def find_song_synergies(
     singers = [c for c in page if singer_value(c) is not None]
     plain = [c for c in page if singer_value(c) is None]
 
-    lines = [f"**Characters that can sing \"{song_display}\"** (cost {song_cost}) — {total} match(es)\n"]
+    lines = [f"{note}**Characters that can sing \"{song_display}\"** (cost {song_cost}) — {total} match(es)\n"]
 
     def _row(card: dict) -> str:
         ink = "/".join(_card_colors(card)) or "—"
@@ -942,7 +1024,7 @@ def find_song_synergies(
             f"Singer {sv}" if sv is not None else "—",
         ]
         if owned is not None:
-            qty = owned.get(card.get("fullName", "").lower(), 0)
+            qty = owned.get(card_key(card_full_name(card)), 0)
             cells.append(f"{qty}x" if qty else "Not owned")
         return "| " + " | ".join(cells) + " |"
 
@@ -979,16 +1061,16 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
     Rarity column, no external lookup, so it still works offline and always
     reflects the CSV's rarity data exactly.
 
-    Behavior: promo rows (Set Name == "Disney Lorcana Promo Cards") are always
-    excluded from Core/Infinity/regional results, not flagged as illegal.
-    Illumineer's Quest player-deck reprints take the legality of the regular
-    printing with the same name. Quest-only Illumineer's Quest cards (scenario
-    deck, tokens) are excluded from every format, Poorcana included. Promos are skipped because
-    duels.ink's legality table is keyed by (set, number) and promos don't map
-    onto that cleanly (see "Promo cards" in the reference doc). Any other row
-    duels.ink doesn't recognize (usually a card from a set duels.ink hasn't
-    indexed yet) is silently skipped and counted in a "rows skipped" footer —
-    that's a data-lag note, not a legality verdict, so don't read a skipped
+    Behavior: a card is matched to duels.ink by name, and is legal if any
+    printing with that name is, so old printings of a reprinted card count.
+    Promo rows (Set Name == "Disney Lorcana Promo Cards") are always left out
+    of Core/Infinity/regional results, not flagged as illegal. Illumineer's
+    Quest player-deck reprints count like the regular card. Quest-only
+    Illumineer's Quest cards (scenario deck, tokens) are excluded from every
+    format, Poorcana included. Any other row duels.ink doesn't recognize
+    (usually a card from a set duels.ink hasn't indexed yet) is skipped and
+    counted in a "rows skipped" footer — that's a data-lag note, not a
+    legality verdict, so don't read a skipped
     row as "illegal". Requires the enriched CSV's columns (Set Name, Number,
     Ink, Ink Cost, Add to Quantity, etc.) — running this against the raw
     TCGPlayer export (pre-`enrich_csv`) will silently undercount or return
@@ -1027,7 +1109,6 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
         return f"Failed to fetch duels.ink data: {e}"
 
     duels = build_duels_lookup(duels_cards)
-    duels_by_name = {c.get("fullName", "").lower(): c for c in duels_cards if c.get("fullName")}
     format_label = DUELS_FORMAT_LABELS.get(fmt, fmt)
 
     legal_rows = []
@@ -1037,21 +1118,13 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
         set_name = row.get("Set Name", "").strip()
         if set_name == "Disney Lorcana Promo Cards" or is_quest_only_row(row):
             continue
-        if is_quest_set(set_name):
-            # Player-deck reprint: legal wherever the regular printing is.
-            duels_card = duels_by_name.get(row.get("Product Name", "").strip().lower())
-        else:
-            num_i = _num_int(row.get("Number", ""))
-            set_code = SETNAME_TO_LJCODE.get(set_name)
-            if not set_code or num_i is None:
-                not_found += 1
-                continue
-            duels_card = duels.get((set_code, num_i))
-        if duels_card is None:
+        name = row.get("Product Name", "")
+        formats = legal_formats({"fullName": name}, duels)
+        if formats is None:
             not_found += 1
             continue
 
-        if fmt in duels_card.get("legality", []) and not is_banned(row.get("Product Name", ""), fmt):
+        if fmt in formats and not is_banned(name, fmt):
             try:
                 qty = int(float(row.get("Add to Quantity", "0") or "0"))
             except ValueError:
@@ -1216,6 +1289,51 @@ def audit_csv(csv_path: str) -> str:
     return "\n".join(lines) + unresolved_block
 
 
+def _unresolved_hint(entry: dict) -> str:
+    """The suggestions to print after an unrecognized deck line, or ""."""
+    hint = _did_you_mean(entry["suggestions"])
+    return f" —{hint}" if hint else ""
+
+
+def _check_line(verdict: bool | None, label: str, problems: list[str]) -> str:
+    """One legality line. An unconfirmed check (None) gets "?", never "✓"."""
+    mark = {True: "✓", False: "✗", None: "?"}[verdict]
+    return f"  {mark} {label}" + (" — " + "; ".join(problems) if problems else "")
+
+
+def _legality_lines(result: dict) -> list[str]:
+    """analyze_deck's Core Constructed legality section."""
+    legality = result["legality"]
+    names, cards = len(result["unresolved"]), result["unresolved_cards"]
+    unchecked = [f"{names} unrecognized name(s) not checked"] if names else []
+
+    over = ", ".join(f"{n}x {c} (max {legality['copy_limits'][c]})" for c, n in legality["over_limit_cards"])
+    banned = ", ".join(legality["banned_cards"])
+    inks = ", ".join(legality["ink_colors_used"]) or "—"
+    illegal, unknown = ", ".join(legality["not_core_legal"]), ", ".join(legality["core_unknown"])
+    if legality["core_checked"]:
+        core = _check_line(
+            legality["core_legal"], "Every card is Core-legal today",
+            [f"not legal: {illegal}"] * bool(illegal)
+            + [f"not in the legality data, so not checked: {unknown}"] * bool(unknown) + unchecked)
+    else:
+        core = "  ? Core-legal cards: not checked (couldn't get duels.ink legality data)"
+    return [
+        _check_line(legality["min_60_cards"], f"Minimum 60 cards ({result['total_cards']} counted)",
+                    [f"{cards} unrecognized card(s) not counted"] * bool(names)),
+        _check_line(legality["max_4_copies"], "Copy limits (4 per card unless the card says otherwise)",
+                    [f"over limit: {over}"] * bool(over) + unchecked),
+        _check_line(legality["two_ink_colors_or_fewer"], f"At most 2 ink colors (used: {inks})", unchecked),
+        _check_line(legality["no_banned_cards"], "No banned cards",
+                    [f"banned: {banned}"] * bool(banned) + unchecked),
+        core,
+    ]
+
+
+def _sideboard_note(count: int) -> str:
+    return f"_Left out {count} card(s) listed under a Sideboard/Maybeboard header._"
+
+
 @mcp.tool()
 def analyze_deck(deck_list: str) -> str:
     """
@@ -1224,26 +1342,30 @@ def analyze_deck(deck_list: str) -> str:
     tool for "is this decklist actually good/legal", independent of what you
     own or can afford.
 
-    Accepts one card per line, e.g. "4x Goofy - Musketeer" or "4 Goofy - Musketeer"
-    (both "4x" and "4 " are accepted; qty is optional and defaults to 1).
-    Lines starting with "#" or "//" are treated as comments and skipped.
+    Accepts one card per line. "4x Goofy - Musketeer", "4 Goofy - Musketeer",
+    "4xGoofy - Musketeer", "4× Goofy - Musketeer", "Goofy - Musketeer x4" and
+    "Goofy - Musketeer (4)" all work; the quantity is optional and defaults to 1.
+    Set tags ("[TFC] 4", "(TFC) 4"), "#" or "//" comments and section headers
+    such as "Characters (24)" are ignored. Cards under a Sideboard or Maybeboard
+    header are left out, and the reply says how many.
 
     Reports: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count,
     color split, card type split, an estimated lore-per-turn (sum of Character lore
-    values), a Core Constructed legality check (60-card minimum, max 4 copies of any
-    card, at most 2 ink colors, no cards on the official Core ban list), and any card names that couldn't be resolved.
+    values), a Core Constructed legality check, and any card names that weren't
+    recognized. The legality check covers the 60-card minimum, each card's copy
+    limit (4 unless the card says otherwise), at most 2 ink colors, the official
+    Core ban list, and whether every card is Core-legal today, naming the ones
+    that aren't. If duels.ink's legality data can't be fetched, that last check
+    is reported as not done, never as passed.
 
-    Behavior: card names are matched the same simple way as `lookup_card`
-    (exact, then substring) — not fuzzy-resolved like `resolve_card` — so a
-    typo'd or oddly-abbreviated name lands in the unresolved list rather than
-    being guessed. Unresolved lines are excluded from every stat (curve,
-    color split, lore/turn, legality counts), so a deck list with several
-    unresolved names will under-report its true totals; always check that
-    list before trusting the numbers. The legality check is Core Constructed
-    only — it does not check rotation-group safety (whether the deck's cards
-    survive the *next* rotation) or Infinity/Poorcana rules; for rotation
-    safety, cross-reference the card list against `search_cards` filtered by
-    set, or build fresh via `build_deck(rotation_safe=True)`.
+    Behavior: a line counts only if it is a card's exact full name (case,
+    accents and punctuation don't matter), or a character name that belongs to
+    a single card. Anything else is listed as unrecognized with up to 3
+    suggestions, never swapped for a similar card. Unrecognized lines aren't
+    counted in any stat, and while there are any, a check that finds no problem
+    shows "?" instead of "✓". The check is Core only and doesn't say whether
+    cards survive the *next* rotation; for that, build with
+    `build_deck(rotation_safe=True)`.
 
     Usage guidelines: use this on a decklist you already have — hand-written,
     pasted from elsewhere, or `build_deck`'s output — to sanity-check curve
@@ -1254,9 +1376,13 @@ def analyze_deck(deck_list: str) -> str:
     Args:
         deck_list: Raw deck list text, one card per line.
     """
-    result = _analyze_deck(deck_list)
+    try:
+        duels_lookup = build_duels_lookup(fetch_duels_ink())
+    except Exception:
+        duels_lookup = None
+    result = _analyze_deck(deck_list, duels_lookup)
 
-    if result["total_cards"] == 0:
+    if not (result["entries"] or result["unresolved"] or result["sideboard_cards"]):
         return "No cards found in deck list. Expected one card per line, e.g. \"4x Goofy - Musketeer\"."
 
     curve = result["curve"]
@@ -1269,19 +1395,6 @@ def analyze_deck(deck_list: str) -> str:
         f"  {t}: {n}" for t, n in sorted(result["type_counts"].items(), key=lambda x: -x[1])
     ) or "  —"
 
-    legality = result["legality"]
-    legality_lines = [
-        f"  {'✓' if legality['min_60_cards'] else '✗'} Minimum 60 cards ({result['total_cards']} total)",
-        f"  {'✓' if legality['max_4_copies'] else '✗'} Max 4 copies per card"
-        + ("" if legality["max_4_copies"] else
-           " — over limit: " + ", ".join(f"{n}x {c}" for c, n in legality["over_limit_cards"])),
-        f"  {'✓' if legality['two_ink_colors_or_fewer'] else '✗'} At most 2 ink colors"
-        + f" (used: {', '.join(legality['ink_colors_used']) or '—'})",
-        f"  {'✓' if legality['no_banned_cards'] else '✗'} No banned cards"
-        + ("" if legality["no_banned_cards"] else
-           " — banned: " + ", ".join(legality["banned_cards"])),
-    ]
-
     lines = [
         f"**Deck analysis** — {result['total_cards']} cards ({result['unique_cards']} unique)\n",
         f"Ink curve: {curve_line}",
@@ -1292,14 +1405,16 @@ def analyze_deck(deck_list: str) -> str:
         "\nCard types:",
         type_lines,
         "\nCore Constructed legality:",
-        "\n".join(legality_lines),
+        "\n".join(_legality_lines(result)),
     ]
 
     if result["unresolved"]:
         lines.append(
-            "\nUnrecognized card names (excluded from stats above):\n" +
-            "\n".join(f"  {u['qty']}x {u['name']}" for u in result["unresolved"])
+            "\nUnrecognized card names (not counted or checked above):\n" +
+            "\n".join(f"  {u['qty']}x {u['name']}{_unresolved_hint(u)}" for u in result["unresolved"])
         )
+    if result["sideboard_cards"]:
+        lines.append("\n" + _sideboard_note(result["sideboard_cards"]))
 
     return "\n".join(lines)
 
@@ -1313,12 +1428,11 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     at ownership.
 
     Cross-references a raw deck list (same format as `analyze_deck`: `4x Card
-    Name` per line) against an enriched collection CSV. Card names are matched
-    the same simple exact-then-substring way as `lookup_card` (not fuzzy like
-    `resolve_card`); a name that doesn't resolve is dropped from the "Already
-    have"/"Missing" tallies and listed separately under an "unresolved" section
-    instead of being silently skipped — check that section if the totals look
-    short. Every card you're short on is priced at its cheapest printing on
+    Name` per line) against an enriched collection CSV. Names must be exact, as
+    in `analyze_deck` (case, accents and punctuation don't matter, so TCGPlayer
+    spellings match). Anything else is listed under "Unrecognized card names"
+    with suggestions and left out of the tallies, and cards under a Sideboard
+    or Maybeboard header are left out too. Every card you're short on is priced at its cheapest printing on
     TCGplayer today, whichever printing you own, and the line names that
     printing (set, number, finish) — gameplay is identical regardless of
     rarity or art. Prices come via tcgcsv.com, a daily mirror cached 24h, so
@@ -1346,7 +1460,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
 
     result = _what_am_i_missing(deck_list, owned_counts)
 
-    if not result["entries"] and not result["unresolved"]:
+    if not (result["entries"] or result["unresolved"] or result["sideboard_cards"]):
         return 'No cards found in deck list. Expected one card per line, e.g. "4x Goofy - Musketeer".'
 
     have_fully = [e for e in result["entries"] if e["missing"] == 0]
@@ -1381,7 +1495,10 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     if result["unresolved"]:
         lines.append("### Unrecognized card names")
         for u in result["unresolved"]:
-            lines.append(f"- {u['qty']}x {u['name']}")
+            lines.append(f"- {u['qty']}x {u['name']}{_unresolved_hint(u)}")
+
+    if result["sideboard_cards"]:
+        lines.append("\n" + _sideboard_note(result["sideboard_cards"]))
 
     return "\n".join(lines)
 
@@ -1391,55 +1508,63 @@ _BUILD_DECK_DISCLAIMER = (
     "stat efficiency, and keyword value. It has scoped synergy awareness for named "
     "Shift/Duo Shift/Combo Shift/Potato Shift payoffs (boosted alongside their matching "
     "enablers — see \"Shift synergies built together\" above, if any landed) and, for "
-    "format=\"coconut\", a hand-curated tag per Coconut card (see CLAUDE.md's \"Format "
-    "Coconut\" section), but it still does not detect general multi-card combos or synergy "
-    "packages (e.g. the Merlin/Mim Bounce Loop, the Steelsong package, subtype-targeted "
-    "Shift like Floodborn/Madrigal/Puppy/Red Panda Shift — see CLAUDE.md's \"Key combos and "
-    "synergies\"). Review the decklist before playing; swap in known synergy pieces manually._"
+    "format=\"coconut\", a hand-curated tag per Coconut card, but it still does not detect "
+    "general multi-card combos or synergy packages (e.g. bounce loops, song packages, "
+    "subtype-targeted Shift like Floodborn/Madrigal/Puppy/Red Panda Shift). Review the "
+    "decklist before playing; swap in known synergy pieces manually._"
 )
 
 
-# Short, hand-written archetype hint per Coconut (keyed by the Coconut's own
-# `name` field, lowercased) — presentation only, purely to help a caller
-# pick between the 18 options in _coconut_card_menu. Deliberately separate
-# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring, not prose):
-# auto-generating readable phrasing from those mechanical tags produced
-# awkward repeated wording for cards with several tags (e.g. Moana's three
-# name_contains tags), so this is hand-tuned instead — same judgment calls
-# already written up in the project CLAUDE.md's "Format Coconut" section.
+# Short, hand-written archetype hint per Coconut, keyed by its `name` —
+# presentation only, to help a caller pick from _coconut_card_menu. Kept apart
+# from deckbuilder._COCONUT_SYNERGY_TAGS (which drives scoring): phrasing
+# generated from those mechanical tags reads badly.
 _COCONUT_FOCUS: dict[str, str] = {
-    "scar":            "Ally cost reduction",
-    "ariel":           "Princess + Song lore burst",
-    "winnie the pooh": "vanilla stat-stick value, beginner-friendly",
-    "stitch":          "cheap-character swarm/flood",
-    "ursula":          "Sing Together / big songs",
-    "mickey mouse":    "Mickey Mouse Shift chain",
-    "mufasa":          "one-time inkwell burst (once per game) into big finishers",
-    "nick wilde":      "items-matter, 4-item lore burst",
-    "snow white":      "Snow White + Seven Dwarfs combo",
-    "donald duck":     "Boost payoff",
-    "mr. incredible":  "Super challenge/removal",
-    "moana":           "Moana/Heihei/Pua ramp",
-    "john silver":     "Location tank",
-    "robin hood":      "one-shot board damage (once per game, no repeatable payoff)",
-    "tinker bell":     "damage amplifier",
-    "sisu":            "combat-stat questing (pairs with Ward/Resist)",
-    "pocahontas":      "lore/challenge control",
-    "dumbo":           "turn-1 activated (⟳) abilities",
+    "Scar": "Ally cost reduction",
+    "Ariel": "Princess + Song lore burst",
+    "Winnie the Pooh": "characters with no ability, draw as you play them",
+    "Stitch": "free cheap characters, Lilo and Stitch bonus",
+    "Ursula": "Sing Together / big songs",
+    "Mickey Mouse": "Mickey Mouse Shift chain",
+    "Mufasa": "inkwell ramp into big finishers",
+    "Nick Wilde": "items-matter, 4-item lore burst",
+    "Snow White": "Snow White + Seven Dwarfs combo",
+    "Donald Duck": "Boost payoff",
+    "Mr. Incredible": "Super challenge/removal",
+    "Moana": "Moana/Heihei/Pua ramp",
+    "John Silver": "quest from Locations to refill your hand",
+    "Robin Hood": "Robin Hood characters that ping damage",
+    "Tinker Bell": "damage amplifier",
+    "Sisu": "high-¤ characters that quest right away",
+    "Pocahontas": "quest without challenging",
+    "Dumbo": "turn-1 activated (⟳) abilities",
+    "Woody & Buzz Lightyear": "Toy cost reduction and draw",
+    "Belle & Beast": "draw when cost-5+ characters ready",
+    "Peter Pan & Tinker Bell": "Evasive questing",
+    "The Madrigal Family": "remove damage to ready characters",
+    "Aladdin & Genie": "third-card-drawn lore",
+    "The Vine": "Floodborn cost reduction",
+    "Darkwing Duck & Launchpad": "lore from winning challenges",
+    "Pete": "two actions a turn to lock a character",
+    "The Black Cauldron": "replay banished characters from the Cauldron",
+    "Merida": "characters entering exerted for lore",
+    "Judy Hopps": "Detective card filtering",
+    "Maui": "cheaper big actions",
 }
+_FOCUS_BY_KEY = {name_key(n): focus for n, focus in _COCONUT_FOCUS.items()}
 
 
 def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None = None) -> str:
-    """Markdown listing of the beta Format Coconut cards, grouped by ink,
+    """Markdown listing of the Format Coconut cards, grouped by ink,
     for build_deck(format="coconut") calls made with no coconut_card.
 
     filter_colors (e.g. {"Amber"}), if given, restricts the listing to only
-    those ink(s) instead of showing all 18 — used when the caller passed
+    those ink(s) instead of showing them all — used when the caller passed
     ink_colors without a coconut_card yet.
     """
     scope = ""
     if filter_colors:
-        coconut_cards = [c for c in coconut_cards if c.get("color") in filter_colors]
+        coconut_cards = [c for c in coconut_cards if filter_colors & set(_card_colors(c))]
         scope = f"{'/'.join(sorted(filter_colors))} "
     lines = [
         f'**Format Coconut** needs a `coconut_card` — pick one of the {len(coconut_cards)} '
@@ -1452,15 +1577,11 @@ def _coconut_card_menu(coconut_cards: list[dict], filter_colors: set[str] | None
     for color in sorted(by_color):
         lines.append(f"**{color}**")
         for c in sorted(by_color[color], key=lambda c: c.get("name", "")):
-            subtitle = (c.get("subtitle") or "").strip('"')
-            effect = next(
-                (ab.get("effect", "") for ab in c.get("abilities", [])
-                 if "up to 4 copies" not in ab.get("effect", "")),
-                "",
-            )
-            focus = _COCONUT_FOCUS.get((c.get("name") or "").strip().lower(), "")
+            effects = (strip_associated_copy_rule(ab.get("effect", ""), c) for ab in c.get("abilities", []))
+            effect = " ".join(e for e in effects if e)
+            focus = _FOCUS_BY_KEY.get(name_key(c.get("name") or ""), "")
             focus_suffix = f" _(Focus: {focus})_" if focus else ""
-            lines.append(f"- **{c.get('name')} - {subtitle}** — {effect}{focus_suffix}")
+            lines.append(f"- **{_coconut_display_name(c)}** — {effect}{focus_suffix}")
         lines.append("")
     if not coconut_cards:
         lines.append("_No Coconut cards found for that ink — this shouldn't happen; try again with no ink filter._")
@@ -1497,22 +1618,22 @@ def build_deck(
 
     format="coconut" builds for Format Coconut (Ravensburger's multiplayer
     singleton beta, open since 2026-07-28 — rules/card pool may still
-    change; see the project CLAUDE.md's "Format Coconut" section). It needs
-    coconut_card, allows up to 3 ink colors (one must match the Coconut's
-    own ink), has no rotation, and every released card is legal except the
+    change; 60+ cards, played to 25 lore). It needs
+    coconut_card, allows up to 3 ink colors (they must include the Coconut's
+    own ink, or both inks for a dual-ink Coconut), has no rotation, and every released card is legal except the
     Coconut beta ban list (currently Bend to My Will, banned 2026-11-03), and every card in the build is capped at 1
     copy except the Coconut's associated real character, which may run up
-    to 4 — this replaces the usual max-4-of-anything rule entirely. Call
+    to 4, as may any other card its text names (Pawpsicle for Nick Wilde) — this replaces the usual max-4-of-anything rule entirely. Call
     with format="coconut" and no coconut_card to get the full list of the
-    18 beta Coconuts to choose from.
+    beta Coconuts to choose from.
 
     Args:
         ink_colors: Comma-separated ink color(s), e.g. "Amber,Sapphire".
-                    1-2 colors for core/core_zh/core_ja/poorcana, 1-6 for
-                    infinity, 1-3 for coconut (must include the Coconut
-                    card's own ink — see coconut_card). May be omitted
+                    1-2 colors for core/core_zh/core_ja/poorcana/infinity,
+                    1-3 for coconut (must include the Coconut
+                    card's own ink or inks — see coconut_card). May be omitted
                     entirely when format="coconut" and coconut_card is also
-                    omitted — that combination just lists the 18 beta
+                    omitted — that combination just lists the beta
                     Coconut cards (filtered to the given ink(s), if any) and
                     doesn't build anything yet.
         mode: "collection", "ideal", or "market".
@@ -1523,7 +1644,7 @@ def build_deck(
                        group that will still be legal after the next
                        rotation event. No-op (with a note) for other formats.
         coconut_card: Required when format="coconut" — fuzzy name of one of
-                      the 18 beta Coconut cards (e.g. "Ariel", "Mickey
+                      the beta Coconut cards (e.g. "Ariel", "Mickey
                       Mouse", "snow white"). Ignored for every other format.
         include_preview: If True and format is "core" or "infinity", also
                          admit cards from announced sets that aren't legal
@@ -1561,7 +1682,7 @@ def build_deck(
 
     if fmt == "coconut" and not coconut_card:
         # Listing mode: ink_colors is optional here (unlike every other
-        # path below) — show the full 18-card menu, or just the cards for
+        # path below) — show the full menu, or just the cards for
         # the given ink(s) if any were passed, so the caller can pick one
         # before calling again with coconut_card to actually build.
         if unknown:
@@ -1579,7 +1700,7 @@ def build_deck(
     if unknown:
         return f'Unknown ink color(s): {", ".join(unknown)}. Valid: {", ".join(sorted(valid_inks.values()))}.'
 
-    max_colors = 6 if fmt == "infinity" else (3 if fmt == "coconut" else 2)
+    max_colors = 3 if fmt == "coconut" else 2
     if len(raw_colors) > max_colors:
         return (
             f'{DUELS_FORMAT_LABELS.get(fmt, fmt)} allows at most {max_colors} '
@@ -1591,7 +1712,7 @@ def build_deck(
     fmt_label = DUELS_FORMAT_LABELS.get(fmt, fmt.capitalize() if fmt in ("poorcana", "coconut") else fmt)
 
     coconut: dict | None = None
-    coconut_associated_name = ""
+    coconut_caps: dict[str, int] = {}
     if fmt == "coconut":
         # coconut_card is guaranteed non-empty here — the no-coconut_card
         # case already returned the card menu above.
@@ -1602,17 +1723,17 @@ def build_deck(
         coconut = resolve_coconut_card(coconut_card, coconut_pool)
         if coconut is None:
             return (
-                f'Could not match "{coconut_card}" to one of the 18 beta Format Coconut '
-                'cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
+                f'Could not match "{coconut_card}" to any of the {len(coconut_pool)} beta '
+                'Format Coconut cards. Call build_deck(format="coconut") with no coconut_card to see the full list.'
             )
-        coconut_color = coconut.get("color", "")
-        if coconut_color.lower() not in raw_colors:
-            subtitle = (coconut.get("subtitle") or "").strip('"')
+        coconut_inks = _card_colors(coconut)
+        if any(ink.lower() not in raw_colors for ink in coconut_inks):
+            needed = " and ".join(coconut_inks)
             return (
-                f'"{coconut.get("name")} - {subtitle}" is {coconut_color} — ink_colors must '
-                f'include {coconut_color} (one of your chosen colors has to match the Coconut\'s ink).'
+                f'"{_coconut_display_name(coconut)}" is {"/".join(coconut_inks)} — ink_colors '
+                f'must include {needed} (your chosen colors have to cover the Coconut\'s ink).'
             )
-        coconut_associated_name = coconut.get("associatedCardName", "")
+        coconut_caps = coconut_copy_caps(coconut)
 
     if mode == "collection" and not collection_csv:
         return 'mode="collection" requires collection_csv (absolute path to your enriched collection CSV).'
@@ -1715,13 +1836,16 @@ def build_deck(
         owned_note = " from your collection" if mode == "collection" else ""
         return f"No {colors_display} cards are legal in {fmt_label}{owned_note}."
 
+    caps_by_key = {name_key(n): cap for n, cap in coconut_caps.items()}
+
     def _max_copies(card: dict) -> int:
-        # Coconut is singleton except the Coconut's own associated character,
-        # which may run up to 4 — this replaces the normal "always up to 4"
-        # rule entirely rather than adding to it.
-        cap = 1 if (fmt == "coconut" and card.get("fullName") != coconut_associated_name) else 4
+        # Coconut is singleton except the cards its Coconut names — this
+        # replaces the normal "up to 4" rule rather than adding to it.
+        cap = printed_copy_limit(card)
+        if fmt == "coconut":
+            cap = min(cap, caps_by_key.get(name_key(card.get("fullName") or ""), 1))
         if mode == "collection":
-            cap = min(cap, owned_counts.get((card.get("fullName") or "").lower(), 0))
+            cap = min(cap, owned_counts.get(card_key(card_full_name(card)), 0))
         return cap
 
     max_copies_fn = _max_copies if (mode == "collection" or fmt == "coconut") else None
@@ -1737,7 +1861,10 @@ def build_deck(
         synergy_bonus=synergy_bonus, synergy_info=synergy_info,
     )
     if coconut is not None:
-        picks = ensure_coconut_associated_card(picks, pool, coconut_associated_name, max_copies_fn)
+        for name in coconut_caps:
+            picks = ensure_coconut_associated_card(
+                picks, pool, name, max_copies_fn, protected=coconut_caps,
+            )
     total_cards = sum(qty for _, qty in picks)
 
     if not picks:
@@ -1748,15 +1875,14 @@ def build_deck(
     lines = [f"**Built deck** — {colors_display} · {fmt_label} · {mode} mode\n"]
 
     if coconut is not None:
-        subtitle = (coconut.get("subtitle") or "").strip('"')
-        lines.append(f"### Coconut: {coconut.get('name')} - {subtitle} ({coconut.get('color')})")
+        lines.append(f"### Coconut: {_coconut_display_name(coconut)} ({coconut.get('color')})")
         for ability in coconut.get("abilities", []):
-            effect = ability.get("effect", "")
-            if effect and "up to 4 copies" not in effect:
+            effect = strip_associated_copy_rule(ability.get("effect", ""), coconut)
+            if effect:
                 lines.append(f"- {effect}")
         lines.append(
-            f"- Up to 4 copies of **{coconut_associated_name}** allowed; "
-            "every other card in this deck is singleton (1 copy max)."
+            "- " + "; ".join(f"Up to {cap} copies of **{n}** allowed" for n, cap in coconut_caps.items())
+            + "; every other card in this deck is singleton (1 copy max)."
         )
         lines.append(
             "- Format Coconut plays to 25 lore (not 20) and is designed for 3-4 players. "
@@ -1841,11 +1967,11 @@ def build_deck(
     if fmt == "coconut":
         over_singleton = [
             card.get("fullName", "") for card, qty in sorted_picks
-            if card.get("fullName") != coconut_associated_name and qty > 1
+            if qty > caps_by_key.get(name_key(card.get("fullName") or ""), 1)
         ]
         lines.append(
             f"- {'OK' if not over_singleton else 'OVER'}: singleton respected "
-            f"(only {coconut_associated_name} may exceed 1 copy)"
+            f"(only {' and '.join(coconut_caps)} may exceed 1 copy)"
         )
     lines.append("")
 
@@ -1856,8 +1982,9 @@ def build_deck(
         else:
             lines.append(
                 f"Built {total_cards}/60 cards — no more legal, owned {colors_display} cards "
-                f"available for {fmt_label}. Buy more copies of cards above, or other legal "
-                "cards, to reach 60."
+                f"available for {fmt_label}. Buy "
+                + ("other legal cards" if fmt == "coconut" else "more copies of cards above, or other legal cards,")
+                + " to reach 60."
             )
         lines.append("")
 
@@ -1871,8 +1998,8 @@ def build_deck(
                 {
                     "name": card.get("fullName", ""),
                     "needed": qty,
-                    "owned": owned_counts.get((card.get("fullName") or "").lower(), 0),
-                    "missing": max(qty - owned_counts.get((card.get("fullName") or "").lower(), 0), 0),
+                    "owned": owned_counts.get(card_key(card_full_name(card)), 0),
+                    "missing": max(qty - owned_counts.get(card_key(card_full_name(card)), 0), 0),
                 }
                 for card, qty in sorted_picks
             ]
@@ -1986,7 +2113,7 @@ def build_sealed_deck(pool: str, ink_colors: str = "", set_name: str = "Hyperia 
     set_code = SETNAME_TO_LJCODE.get(set_name) if set_name else None
     if set_name and set_code is None:
         set_code = next(
-            (code for name, code in SETNAME_TO_LJCODE.items() if set_name.lower() in name.lower()), None
+            (code for name, code in SETNAME_TO_LJCODE.items() if set_name.strip().lower() in name.lower()), None
         )
         if set_code is None:
             return f'Unknown set "{set_name}". Pass e.g. "Hyperia City" or leave empty to search every set.'
@@ -2031,7 +2158,7 @@ def build_sealed_deck(pool: str, ink_colors: str = "", set_name: str = "Hyperia 
 
     if total < SEALED_DECK_SIZE:
         lines.append(
-            f"**SHORT: only {total} cards available — the pool is under {SEALED_DECK_SIZE}. "
+            f"**SHORT: only {total} playable cards in the recognized pool, under {SEALED_DECK_SIZE}. "
             "Check the ambiguous/unrecognized lines below.**\n"
         )
 
@@ -2105,21 +2232,16 @@ def _sealed_problem_lines(resolved: dict) -> str:
 
 
 def _duels_lookup_card(lj_card: dict) -> dict | None:
-    """Find a LorcanaJSON card in the duels.ink lookup by (setCode, number)."""
+    """The duels.ink entry for a LorcanaJSON card (see api.duels_card_for)."""
     try:
         duels_cards = fetch_duels_ink()
     except Exception:
         return None
-    duels = build_duels_lookup(duels_cards)
-    set_code = str(lj_card.get("setCode", ""))
-    number = lj_card.get("number")
-    if not set_code or number is None:
-        return None
-    return duels.get((set_code, int(number)))
+    return duels_card_for(lj_card, build_duels_lookup(duels_cards))
 
 
 @mcp.tool()
-def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
+def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player: str = "") -> str:
     """
     Review a finished (or conceded) duels.ink game from its pasted game log:
     what happened turn by turn, why the game was won or lost, and concrete
@@ -2128,11 +2250,16 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     How the player gets the log: in duels.ink, open the in-game log panel and
     copy all of it. Paste it as `log` exactly as copied. It works with one
     event per line or with everything run together on one line (some copies
-    lose the line breaks). "You" in the log is the player asking.
+    lose the line breaks). "You" in the log is the player asking. Some logs
+    name both players instead ("Player 1"/"Player 2", or their usernames).
+    Then pass `player`; without it the tool doesn't guess, it returns a
+    question naming both players. **Ask the user which one they were.**
 
     What it does: replays the log to track lore, ink, your hand (you see your
-    own draws), both boards and every banish with its cause. It undoes any
-    "free undo" steps first. Reports:
+    own draws), both boards and every banish with its cause. It rolls back
+    undone actions first, including undone quests that show up only as lore
+    jumping back. If parts of the log can't be understood, the report starts
+    with a warning; pass it on. Reports:
       - result, turns, on the play/draw, mulligans;
       - a per-turn table of your ink, plays (ink paid vs. available), songs,
         quests and the lore race;
@@ -2146,21 +2273,26 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
     Deck-specific tips need the player's deck. Pass it as `deck_list`
     ("4x Card Name" per line, the duels.ink import format) or `deck_path` (a
     file containing such a list, e.g. a deck .md with a duels.ink import
-    block; the last such block is used). **If neither is given and you don't
+    block; the first current import block is used). **If neither is given and you don't
     already know which deck the player was on, ask them which deck they
     played before (or after) calling this**, since the deck comparison flags
     inked low-count payoffs, key 3–4-ofs never seen, and log cards that
     aren't in the list.
 
-    Limits: the opponent's hand is hidden. Activated-ability costs and ink-
-    drop payments aren't itemised in duels.ink logs, so ink math counts card
-    costs paid. Tips are heuristics. Present them as things to check, not
+    Limits: the opponent's hand is usually hidden; when the log does show their
+    opening hand and draws, those cards count as seen. Activated-ability costs
+    and ink-drop payments aren't itemised in duels.ink logs, so ink math counts
+    card costs paid. Tips are heuristics. Present them as things to check, not
     verdicts.
 
     Args:
         log: The full duels.ink game log text.
         deck_list: Optional deck list the player used ("4x Card Name" per line).
         deck_path: Optional path to a file containing the deck list.
+        player: Which side the user was, only for logs that name both players:
+                "1", "2" or the name. "1" and "2" mean Player 1 and Player 2;
+                with usernames, "1" is whoever took the first turn. Ignored
+                when the log says "You".
     """
     from .gamelog import analyze_game_log as _analyze_log, format_game_review, read_deck_file
     deck_text = deck_list
@@ -2170,7 +2302,7 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "") -> str:
         except OSError as e:
             return f"Couldn't read deck_path: {e}"
     try:
-        result = _analyze_log(log, deck_text)
+        result = _analyze_log(log, deck_text, player=player)
     except Exception as e:
         return f"Failed to analyze the log: {e}"
     return format_game_review(result)

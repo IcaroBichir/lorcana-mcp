@@ -3,16 +3,21 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from lorcana_mcp.names import name_key
 from lorcana_mcp.pricing import PriceBook, PricesUnavailable
 
 from .price_helpers import flat_price_book, price_table, product
 
+_POOL_NAMES = json.loads(
+    (Path(__file__).parent / "fixtures" / "coconut_pool_names.json").read_text(encoding="utf-8")
+)
 
 # ── tool registration ──────────────────────────────────────────────────────────
 
@@ -56,7 +61,7 @@ def test_lookup_card_notes_coconut_name_twin():
                "setCode": "5", "number": 1, "cost": 3, "color": "Emerald", "type": "Character",
                "rarity": "Rare", "abilities": []}
     with patch.object(server, "fetch_format_coconut_cards", return_value=_COCONUT), \
-         patch.object(server, "search_card", return_value=printed), \
+         patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[printed]), \
          patch.object(server, "_duels_lookup_card", return_value=None):
         out = server.lookup_card("Robin Hood - Sneaky Sleuth")
     assert "Format Coconut also has a card named **Robin Hood - Sneaky Sleuth**" in out
@@ -113,16 +118,17 @@ def _lp_price_book(prices):
         for pid, price in prices.items()}))
 
 
+def _duels(card_id, full_name, *legality):
+    return {"id": card_id, "fullName": full_name, "legality": list(legality)}
+
+
 def _patch_lp(**extra):
     from unittest.mock import patch
     patchers = [
-        patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_LP_CARDS),
-        patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_LP_CARDS),
-        patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]),
+        patch("lorcana_mcp.server.fetch_lorcana_json", return_value=extra.get("cards", _LP_CARDS)),
+        patch("lorcana_mcp.server.fetch_duels_ink", return_value=extra.get("duels", [])),
         patch("lorcana_mcp.server.load_price_book", return_value=_lp_price_book(extra.get("prices", {}))),
     ]
-    if "legal_fn" in extra:
-        patchers.append(patch("lorcana_mcp.server.lj_card_format_legal", side_effect=extra["legal_fn"]))
     return patchers
 
 
@@ -152,13 +158,71 @@ def test_list_printings_full_name_matches_one_card():
 
 
 def test_list_printings_fmt_column_and_ordering():
-    def legal_fn(card, fmt, lookup):
-        return card.get("number") == 82  # only Getting His Hands Dirty is "core"
-    out = _run_lp("Milo Thatch", fmt="core", legal_fn=legal_fn)
+    duels = [
+        _duels("12-82", "Milo Thatch - Getting His Hands Dirty", "core", "infinity"),
+        _duels("3-80", "Milo Thatch - King of Atlantis", "infinity"),
+    ]
+    out = _run_lp("Milo Thatch", fmt="core", duels=duels)
     assert "Core EN?" in out
     lines = [l for l in out.splitlines() if l.startswith("| Milo")]
     assert lines[0].split("|")[1].strip() == "Milo Thatch - Getting His Hands Dirty"  # legal first
     assert "✓" in lines[0] and "✗" in lines[1]
+
+
+# Dragon Fire's promo #9 sits on Moana's number in duels.ink's set 1.
+_DRAGON_FIRE = [
+    _lp_card("Dragon Fire", "Dragon Fire", "1", 130, "Uncommon", 5),
+    {**_lp_card("Dragon Fire", "Dragon Fire", "1", 9, "Special", 5), "promoGrouping": "C2"},
+    _lp_card("Dragon Fire", "Dragon Fire", "10", 133, "Common", 5),
+    _lp_card("Vine Tendril", "Vine Tendril", "Q3", 1, "Special", 0),
+]
+_DRAGON_FIRE_DUELS = [
+    _duels("1-9", "Moana - Of Motunui", "infinity"),
+    _duels("1-130", "Dragon Fire", "core", "infinity"),
+    _duels("10-133", "Dragon Fire", "core", "infinity"),
+]
+
+
+def test_list_printings_shows_each_printings_own_set():
+    out = _run_lp("dragon fire", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert row.split("|")[3].strip() == (
+        "Whispers in the Well: #133 Common; The First Chapter: #130 Uncommon; "
+        "The First Chapter promo: #9/C2"
+    )
+
+
+def test_list_printings_promo_does_not_take_another_cards_legality():
+    out = _run_lp("Dragon Fire", fmt="core", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert "Core EN, Infinity" in row and "✓" in row
+
+
+def test_list_printings_quest_card_never_legal():
+    out = _run_lp("Vine Tendril", fmt="coconut", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    assert "✗" in out and "✓" not in out
+
+
+def test_list_printings_quest_card_is_illegal_in_every_format():
+    for fmt in ("core", "infinity", "core_ja", "core_zh", "poorcana", "coconut"):
+        out = _run_lp("Vine Tendril", fmt=fmt, cards=[{**_DRAGON_FIRE[-1], "rarity": "Common"}],
+                      duels=[_duels("Q3-1", "Vine Tendril", "core", "infinity", "core_ja", "core_zh")])
+        row = next(l for l in out.splitlines() if l.startswith("| Vine Tendril"))
+        assert "✗" in row and "✓" not in row, fmt
+
+
+def test_list_printings_unknown_legality_is_not_shown_as_illegal():
+    out = _run_lp("Dragon Fire", fmt="core", cards=_DRAGON_FIRE, duels=[])
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert "✗" not in row and "?" in row
+
+
+def test_list_printings_close_match_is_labelled():
+    cards = [_lp_card("Vitalisphere", "Vitalisphere", "4", 1, "Common", 1)]
+    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards):
+        out = _run_lp("Vitalisfere", cards=cards)
+    assert out.startswith('_No card is named exactly "Vitalisfere"')
+    assert "Every card named “Vitalisphere”" in out
 
 
 def test_list_printings_prices_shown():
@@ -302,11 +366,79 @@ class TestResolveCard:
         assert "Elsa - Snow Queen" in result
         assert "Elsa - Spirit of Winter" in result
 
+    def test_close_match_is_labelled(self):
+        from lorcana_mcp.server import resolve_card
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_RESOLVE_CARDS), \
+             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
+            assert "closest match" in resolve_card("Goofy - Musketer")
+            assert "closest match" not in resolve_card("goofy musketeer")
+
     def test_nonsense_query_not_found(self):
         from lorcana_mcp.server import resolve_card
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_RESOLVE_CARDS):
             result = resolve_card("xyzabc123")
         assert "No card found" in result
+
+
+# ── lookup_card matching ───────────────────────────────────────────────────────
+
+class TestLookupCardMatching:
+    def _run(self, name, set_name=""):
+        from lorcana_mcp.server import lookup_card
+        cards = _RESOLVE_CARDS + [_lj("Sabotage", None, setCode="12"),
+                                  _lj("The Sabotage Crew", None, setCode="13")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=cards), \
+             patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[]), \
+             patch("lorcana_mcp.server._duels_lookup_card", return_value=None):
+            return lookup_card(name, set_name)
+
+    def test_exact_name_beats_newer_partial_match(self):
+        assert self._run("sabotage").startswith("**Sabotage**")
+
+    def test_bare_character_returns_newest_and_counts_the_rest(self):
+        out = self._run("Elsa")
+        assert out.startswith("**Elsa - Snow Queen**")
+        assert "1 other version exists" in out
+
+    def test_close_match_is_labelled(self):
+        out = self._run("Goofy - Musketer")
+        assert "closest match" in out.splitlines()[0]
+        assert "**Goofy - Musketeer**" in out
+
+    def test_unknown_name_gives_suggestions_not_a_card(self):
+        out = self._run("Zorp Elsa")
+        assert out.startswith('No card found matching "Zorp Elsa".')
+        assert "Did you mean: Elsa - Snow Queen; Elsa - Spirit of Winter?" in out
+
+
+def test_lookup_card_promo_does_not_take_another_cards_legality():
+    from lorcana_mcp import server
+    promo = _lj("Stitch", "Abomination", setCode="1", number=21, rarity="Special")
+    duels = [_duels("1-21", "Stitch - Carefree Surfer", "core"),
+             _duels("1-125", "Stitch - Abomination", "infinity")]
+    with patch.object(server, "fetch_duels_ink", return_value=duels):
+        out = server._format_card_detail(promo)
+    assert "Legal in: Infinity" in out and "Core EN" not in out
+
+
+# ── filter_collection — duels.ink legality ─────────────────────────────────────
+
+def test_filter_collection_matches_by_name(csv_file):
+    from lorcana_mcp.server import filter_collection
+    path = csv_file([
+        # an old printing of a card reprinted in a Core set, in TCGPlayer spelling
+        {"Set Name": "The First Chapter", "Product Name": "Mama  Imelda", "Number": "130/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "2"},
+        {"Set Name": "The First Chapter", "Product Name": "Rotated Out", "Number": "1/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "1"},
+        {"Set Name": "Hyperia City", "Product Name": "Ink Drop", "Ink": "", "Add to Quantity": "1"},
+    ])
+    duels = [_duels("10-133", "Mamá Imelda", "core"), _duels("1-1", "Rotated Out", "infinity")]
+    with patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels):
+        out = filter_collection(path, "core")
+    assert "1 unique cards · 2 total copies" in out
+    assert "Rotated Out" not in out
+    assert "1 rows skipped" in out
 
 
 # ── search_cards ────────────────────────────────────────────────────────────────
@@ -460,6 +592,29 @@ class TestFindSongSynergies:
         assert "3x" in result
         assert "Not owned" in result  # Plain Expensive isn't in the CSV
 
+    def test_close_song_match_is_labelled(self):
+        from lorcana_mcp.server import find_song_synergies
+        pool = _SONG_POOL + [_song("Let It Go", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool), \
+             patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            assert find_song_synergies(song_name="Let It Goo").startswith("_No card is named exactly")
+            assert "closest match" not in find_song_synergies(song_name="Let It Go")
+
+    def test_exact_song_name_with_capitalisation_twin(self):
+        from lorcana_mcp.server import find_song_synergies
+        pool = _SONG_POOL + [_song("Let It Go", 5), _song("Let it Go", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool), \
+             patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            result = find_song_synergies(song_name="Let It Go")
+        assert "Characters that can sing" in result
+
+    def test_ownership_ignores_spelling_differences(self, csv_file):
+        from lorcana_mcp.server import find_song_synergies
+        path = csv_file([{"Product Name": "Hector Rivera - Star", "Add to Quantity": "3"}])
+        pool = [_character("Héctor Rivera - Star", 5)]
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=pool):
+            assert "3x" in find_song_synergies(cost=5, collection_csv=path)
+
     def test_fetch_failure_returns_error(self):
         from lorcana_mcp.server import find_song_synergies
         with patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
@@ -489,7 +644,7 @@ class TestWhatAmIMissing:
     def test_fully_owned_card_listed_under_already_have(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([{"Product Name": "Goofy - Musketeer", "Add to Quantity": "4"}])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Already have" in result
         assert "Missing or short" not in result
@@ -498,7 +653,7 @@ class TestWhatAmIMissing:
     def test_missing_card_priced_and_totaled(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])  # own nothing
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book(["Goofy - Musketeer"], 2.5)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
@@ -510,7 +665,7 @@ class TestWhatAmIMissing:
     def test_unpriceable_card_shows_unknown_price(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([], 0)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
@@ -520,22 +675,37 @@ class TestWhatAmIMissing:
     def test_price_fetch_failure_does_not_crash(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[_wam_card("Goofy - Musketeer")]), \
              patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Could not fetch live TCGplayer prices" in result
 
+    def test_tcgplayer_spelling_counts_as_owned(self, csv_file):
+        from lorcana_mcp.server import what_am_i_missing
+        path = csv_file([
+            {"Product Name": "Hector Rivera - Gone to Pieces", "Add to Quantity": "1"},
+            {"Product Name": "Hector Rivera - Gone to Pieces (Promo)", "Add to Quantity": "1"},
+            {"Product Name": "Chien-Po  - Snow Warrior", "Add to Quantity": "2"},
+        ])
+        pool = [_wam_card("Héctor Rivera - Gone to Pieces"), _wam_card("Chien-Po - Snow Warrior")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool):
+            result = what_am_i_missing(
+                "2x Héctor Rivera - Gone to Pieces\n2x Chien Po – Snow Warrior", path)
+        assert "Already have (2)" in result
+        assert "Missing or short" not in result
+
     def test_unresolved_card_listed_separately(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
         path = csv_file([])
-        with patch("lorcana_mcp.deck.search_card", return_value=None):
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=[]):
             result = what_am_i_missing("2x Totally Fake Card", path)
         assert "Unrecognized card names" in result
         assert "2x Totally Fake Card" in result
 
     def _run(self, path, deck, **price_book):
         from lorcana_mcp.server import what_am_i_missing
-        with patch("lorcana_mcp.deck.search_card", side_effect=lambda name, set_name="": _wam_card(name)), \
+        pool = [_wam_card("Goofy - Musketeer"), _wam_card("Elsa - Spirit of Winter")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
              patch("lorcana_mcp.server.load_price_book", **price_book):
             return what_am_i_missing(deck, path)
@@ -562,6 +732,16 @@ class TestWhatAmIMissing:
         assert "$2.50: 2 × $1.25, Winterspell #9, Normal — price saved in your collection file" in result
         assert "Could not fetch live TCGplayer prices" in result
         assert "TCGplayer market price (via" not in result
+
+    def test_saved_price_is_found_under_tcgplayers_spelling(self, csv_file):
+        path = csv_file([{**self._OWNED, "Product Name": "Hector Rivera - Gone to Pieces (Promo Note)",
+                          "TCG Market Price": "1.25"}])
+        pool = [_wam_card("Héctor Rivera - Gone to Pieces")]
+        with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), \
+             patch("lorcana_mcp.server.load_price_book", side_effect=PricesUnavailable("down")):
+            from lorcana_mcp.server import what_am_i_missing
+            result = what_am_i_missing("2x Héctor Rivera - Gone to Pieces", path)
+        assert "$1.25" in result and "price unknown" not in result
 
     def test_enchanted_copy_never_prices_the_missing_ones(self, csv_file):
         path = csv_file([{**self._OWNED, "Rarity": "Enchanted", "TCG Market Price": "58.73"}])
@@ -599,6 +779,52 @@ def test_audit_csv_missing_file():
 
 
 # ── analyze_deck — empty list (no network needed) ──────────────────────────────
+
+def _analyze(deck_list, duels):
+    from lorcana_mcp.server import analyze_deck
+    pool = [{**_wam_card("Goofy - Musketeer"), "name": "Goofy", "version": "Musketeer"},
+            _wam_card("Dragon Fire"),
+            {**_wam_card("The Glass Slipper"), "maxCopiesInDeck": 2}]
+    fetch = patch("lorcana_mcp.server.fetch_duels_ink",
+                  **({"side_effect": duels} if isinstance(duels, Exception) else {"return_value": duels}))
+    with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=pool), fetch:
+        return analyze_deck(deck_list)
+
+
+class TestAnalyzeDeckOutput:
+    _DUELS = [_duels("1-4", "Goofy - Musketeer", "infinity"), _duels("10-133", "Dragon Fire", "core"),
+              _duels("3-1", "The Glass Slipper", "core")]
+
+    def test_names_cards_that_are_not_core_legal(self):
+        out = _analyze("4x Goofy - Musketeer\n4x Dragon Fire", self._DUELS)
+        assert "✗ Every card is Core-legal today — not legal: Goofy - Musketeer" in out
+
+    def test_passes_when_every_card_is_core_legal(self):
+        assert "✓ Every card is Core-legal today" in _analyze("4x Dragon Fire", self._DUELS)
+
+    def test_missing_legality_data_is_not_a_pass(self):
+        for duels in (RuntimeError("down"), []):
+            out = _analyze("4x Dragon Fire", duels)
+            assert "not checked" in out
+            assert "Every card is Core-legal" not in out
+
+    def test_copy_limit_shows_the_cards_own_limit(self):
+        assert "3x The Glass Slipper (max 2)" in _analyze("3x The Glass Slipper", self._DUELS)
+
+    def test_unrecognized_line_turns_passes_into_question_marks(self):
+        out = _analyze("4x Dragon Fire\n4x Goofy Musketer", self._DUELS)
+        assert "✓" not in out
+        assert "? Every card is Core-legal today — 1 unrecognized name(s) not checked" in out
+        assert "4 unrecognized card(s) not counted" in out
+
+    def test_sideboard_count_shown(self):
+        out = _analyze("4x Dragon Fire\nSideboard\n3x Dragon Fire", self._DUELS)
+        assert "Left out 3 card(s)" in out
+
+    def test_unrecognized_line_shows_suggestion(self):
+        out = _analyze("4x Goofy - Musketer", self._DUELS)
+        assert "4x Goofy - Musketer — Did you mean: Goofy - Musketeer?" in out
+
 
 def test_analyze_deck_empty_list():
     from lorcana_mcp.server import analyze_deck
@@ -656,12 +882,10 @@ class TestBuildDeckValidation:
         result = build_deck("Amber,Ruby,Steel", format="core")
         assert "allows at most 2" in result
 
-    def test_up_to_6_colors_allowed_for_infinity(self):
+    def test_infinity_is_limited_to_2_inks(self):
         from lorcana_mcp.server import build_deck
-        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]):
-            result = build_deck("Amber,Amethyst,Emerald,Ruby,Sapphire,Steel", format="infinity")
-        assert "allows at most" not in result
+        result = build_deck("Amber,Ruby,Steel", format="infinity")
+        assert "allows at most 2" in result
 
     def test_collection_mode_requires_csv(self):
         from lorcana_mcp.server import build_deck
@@ -687,11 +911,7 @@ class TestBuildDeckIdealMode:
         cards, duels = _bd_abundant_pool()
         path = csv_file([])  # own nothing
 
-        def fake_search(name, set_name=""):
-            return {"fullName": name}
-
-        with patch("lorcana_mcp.deck.search_card", side_effect=fake_search), \
-             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
              patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 1.5)):
             result = build_deck("Amber", mode="ideal", format="core", collection_csv=path)
@@ -701,6 +921,15 @@ class TestBuildDeckIdealMode:
 
 
 class TestBuildDeckCollectionMode:
+    def test_owned_cards_match_across_spellings(self, csv_file):
+        from lorcana_mcp.server import build_deck
+        cards = [_bd_card("Héctor - Star", 3, "Character", "Amber", number=1)]
+        path = csv_file([{"Product Name": "Hector - Star", "Add to Quantity": "3"}])
+        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
+             patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
+            result = build_deck("Amber", mode="collection", format="core", collection_csv=path)
+        assert "3x Héctor - Star" in result
+
     def test_never_exceeds_owned_quantity_and_reports_honest_shortfall(self, csv_file):
         from lorcana_mcp.server import build_deck
         cards, duels = _bd_abundant_pool()
@@ -1002,3 +1231,135 @@ class TestBuildDeckCoconutBuild:
             result = build_deck("Steel", format="coconut", coconut_card="Scar", mode="ideal")
         mock_duels.assert_not_called()  # coconut needs no legality lookup at all
         assert "Decklist (60 cards)" in result
+
+
+class TestBuildDeckDualInkCoconut:
+    _POOL = [_coconut_card("Duo", "Friends", "Amber-Emerald", "Amber Character 1-0")]
+
+    def test_needs_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="Duo")
+        assert "must include Amber and Emerald" in result
+
+    def test_builds_with_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber,Emerald", format="coconut", coconut_card="Duo", mode="ideal")
+        assert "Coconut: Duo - Friends" in result
+
+    def test_menu_filtered_by_either_ink_includes_it(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            assert "Duo - Friends" in build_deck("Emerald", format="coconut")
+
+
+class TestCoconutPoolData:
+    def test_focus_hints_match_pool_names(self):
+        from lorcana_mcp.server import _COCONUT_FOCUS
+        keys = {name_key(n) for n in _POOL_NAMES}
+        assert {name_key(n) for n in _COCONUT_FOCUS} <= keys
+
+    def test_soft_hyphen_name_resolves_and_is_cleaned(self):
+        from lorcana_mcp import api
+        raw = [{"name": "Poca\xadhontas", "subtitle": "Peacekeeper", "color": "Amber",
+                "associatedCardName": "Poca\xadhontas - Peacekeeper"}]
+        with patch.object(api._cache, "get", return_value=raw):
+            pool = api.fetch_format_coconut_cards()
+        assert pool[0]["name"] == "Pocahontas"
+        assert pool[0]["associatedCardName"] == "Pocahontas - Peacekeeper"
+        for coconuts in (pool, raw):
+            assert api.resolve_coconut_card("Pocahontas", coconuts) is coconuts[0]
+
+    def test_unmatched_name_reports_the_real_pool_size(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=_COCONUT_POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="zzz")
+        assert f"any of the {len(_COCONUT_POOL)} beta" in result
+
+    def test_coconut_without_tags_still_builds(self):
+        from lorcana_mcp.server import build_deck
+        pool = [_coconut_card("Brand New", "Card", "Amber", "Amber Character 1-0")]
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=pool), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber", format="coconut", coconut_card="Brand New", mode="ideal")
+        assert "Coconut: Brand New - Card" in result
+
+
+class TestServerVersion:
+    def test_reports_the_package_version(self):
+        from importlib.metadata import version
+        from lorcana_mcp.server import mcp
+        options = mcp._mcp_server.create_initialization_options()
+        assert options.server_version == version("lorcana-mcp")
+
+    def test_missing_private_attribute_is_ignored(self):
+        from lorcana_mcp.server import _set_server_version
+        _set_server_version(object())
+
+
+def test_user_visible_text_is_self_contained():
+    import asyncio
+    from lorcana_mcp.server import _BUILD_DECK_DISCLAIMER, mcp
+    texts = [_BUILD_DECK_DISCLAIMER, mcp.instructions]
+    texts += [t.description for t in asyncio.run(mcp.list_tools())]
+    assert not any("CLAUDE.md" in t for t in texts)
+    assert "list_printings" in mcp.instructions
+
+
+class TestCoconutNamedCopies:
+    _RULES = [
+        {"effect": "You can have up to 4 copies of Fox - Wily in your deck."},
+        {"effect": "You can have up to 4 copies of an item card named Pawpsicle in your deck."},
+        {"effect": "Once during your turn, you may banish 4 of your items."},
+    ]
+
+    def _coconut(self):
+        card = _coconut_card("Fox", "Wily", "Amber", "Fox - Wily")
+        card["abilities"] = self._RULES
+        return card
+
+    def test_named_card_fills_to_4_beside_the_associated_card(self):
+        from lorcana_mcp.server import build_deck
+        cards = _bd_abundant_pool()[0]
+        # Both deliberately too weak and expensive to be picked on score.
+        for n, (name, ctype) in enumerate([("Fox - Wily", "Character"), ("Pawpsicle", "Item")]):
+            card = _bd_card(name, 7, ctype, "Amber", number=900 + n)
+            card.update(strength=0, willpower=0, lore=0)
+            cards.append(card)
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards):
+            result = build_deck("Amber", format="coconut", coconut_card="Fox", mode="ideal")
+        assert "4x Fox - Wily" in result and "4x Pawpsicle" in result
+        assert "Decklist (60 cards)" in result
+        assert "Up to 4 copies of **Pawpsicle** allowed" in result
+        assert "OK: singleton respected (only Fox - Wily and Pawpsicle" in result
+        assert "item card named Pawpsicle" in result  # its own sentence stays
+        assert "up to 4 copies of Fox - Wily in your deck" not in result
+
+    def test_menu_and_lookup_hide_only_the_associated_sentence(self):
+        from lorcana_mcp.server import build_deck, lookup_card
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]):
+            outputs = [build_deck(format="coconut"), lookup_card("Fox", format="coconut")]
+        for out in outputs:
+            assert "item card named Pawpsicle" in out
+            assert "copies of Fox - Wily in your deck" not in out
+
+
+def test_collection_build_respects_printed_copy_limit(csv_file):
+    from lorcana_mcp.server import build_deck
+    card = _bd_card("Glass Slipper", 2, "Item", "Amber")
+    card["maxCopiesInDeck"] = 2
+    path = csv_file([{"Product Name": "Glass Slipper", "Add to Quantity": "4"}])
+    with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[card]), \
+         patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
+        result = build_deck("Amber", mode="collection", collection_csv=path)
+    assert "2x Glass Slipper" in result
+
+
+def test_the_alone_matches_no_coconut_card():
+    from lorcana_mcp.api import resolve_coconut_card
+    pool = [_coconut_card("The Black Cauldron", "", "Amber", "The Black Cauldron")]
+    assert resolve_coconut_card("the", pool) is None
+    assert resolve_coconut_card("the black cauldron", pool) is pool[0]

@@ -9,9 +9,8 @@ from .api import (
     ENRICH_FIELDS, OUT_COLS, SETNAME_TO_LJCODE, PROMO_SETCODE,
     enrich_from_api, enrich_from_lj, pick_lj_card, load_all_data,
     resolve_promo_dreamborn_row, is_quest_set, is_quest_only_row,
-    fetch_lorcana_json, fetch_lorcana_sets,
+    fetch_lorcana_json, fetch_lorcana_sets, card_index, card_key, is_quest_only_card,
 )
-from .names import name_key, strip_promo_suffix
 from .pricing import PricesUnavailable, fetch_price_table, product_price
 
 _BLANK = ("", "", "", "", "", "", "", "", "", "")
@@ -36,22 +35,11 @@ def _set_code(set_name: str) -> str | None:
     return next((c for c, s in sets.items() if s.get("name") == set_name and c.isdigit()), None)
 
 
-_name_index: tuple[list, dict] = ([], {})
-
-
 def _card_named(name: str, lj_cards: list) -> dict | None:
     """First regular LorcanaJSON card with this name, ignoring TCGPlayer's
-    trailing "(...)" note. Quest-only cards (sets Q1, Q2, ...) are left out.
-    The index is rebuilt only when the card list changes."""
-    global _name_index
-    if _name_index[0] is not lj_cards:
-        index: dict = {}
-        for c in lj_cards:
-            if str(c.get("setCode", "")).startswith("Q"):
-                continue
-            index.setdefault(name_key(c.get("fullName", "")), c)
-        _name_index = (lj_cards, index)
-    return _name_index[1].get(name_key(strip_promo_suffix(name)))
+    trailing "(...)" note. Quest-only cards (sets Q1, Q2, ...) are left out."""
+    printings = card_index(lj_cards).by_name.get(card_key(name), [])
+    return next((c for c in printings if not is_quest_only_card(c)), None)
 
 
 def _num_str(number_field: str) -> str:
@@ -251,7 +239,7 @@ def _resolve_promo(
     if sc and num_i is not None:
         candidates = lj_lookup.get((sc, num_i), [])
         candidate = pick_lj_card(candidates, name)
-        if candidate and name_key(candidate.get("fullName", "")) == name_key(name):
+        if candidate and card_key(candidate.get("fullName", "")) == card_key(name):
             lj_card = candidate
     lj_card = lj_card or _card_named(name, lj_cards)
     if lj_card:
@@ -294,7 +282,7 @@ def _quest_dreamborn_row(name: str, num_str: str, lj_cards: list) -> tuple[int, 
     except ValueError:
         return None
     for c in lj_cards or []:
-        if c.get("number") == num and name_key(c.get("fullName", "")) == name_key(name):
+        if c.get("number") == num and card_key(c.get("fullName", "")) == card_key(name):
             try:
                 return int(c.get("setCode")), num
             except (TypeError, ValueError):

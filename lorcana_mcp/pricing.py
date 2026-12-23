@@ -24,8 +24,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import cache as _cache
-from .api import _fetch, is_quest_set
-from .names import name_key, strip_promo_suffix
+from .api import _fetch, card_key, is_quest_set
 
 SOURCE = "TCGplayer market price (via tcgcsv.com)"
 
@@ -228,14 +227,14 @@ def _match_products(lj_cards: list[dict], products: dict[str, dict]) -> tuple[di
 
     matched, unmatched = {}, []
     for pid, product in products.items():
-        number, key = _number(product["number"]), name_key(strip_promo_suffix(product["name"]))
+        number, key = _number(product["number"]), card_key(product["name"])
         note = _NOTE_RE.search(product["name"])
         note = note.group(1) if note else ""
         candidates = list(by_id.get(pid, []))
         if note in _PLAYABLE_NOTES or note == product["number"]:
             candidates += by_slot.get((product["set_code"], number), [])
         card = next((c for c in candidates
-                     if _card_number(c) == number and name_key(c.get("fullName", "")) == key), None)
+                     if _card_number(c) == number and card_key(c.get("fullName", "")) == key), None)
         if card:
             matched[pid] = card
         else:
@@ -255,7 +254,7 @@ class PriceBook:
         matched, unmatched = _match_products(lj_cards, table["products"])
         for pid, card in matched.items():
             product = table["products"][pid]
-            self._printings.setdefault(name_key(card["fullName"]), []).extend(
+            self._printings.setdefault(card_key(card["fullName"]), []).extend(
                 Printing(card["fullName"], product["set_name"], product["number"],
                          product["rarity"], finish, price, int(pid))
                 for finish, price in product["prices"].items()
@@ -264,21 +263,21 @@ class PriceBook:
             printings.sort(key=lambda p: (p.price, p.set_name, p.number, p.finish))
         for product in unmatched:
             if product["prices"]:
-                self._unmatched.setdefault(name_key(strip_promo_suffix(product["name"])), []).append(
+                self._unmatched.setdefault(card_key(product["name"]), []).append(
                     f"{product['name']}, {product['set_name']} #{_number(product['number'])}")
 
     def printings(self, name: str) -> list[Printing]:
         """Every priced printing of a card, cheapest first."""
-        return list(self._printings.get(name_key(name), []))
+        return list(self._printings.get(card_key(name), []))
 
     def cheapest(self, name: str) -> Printing | None:
         """The cheapest printing of a card, or None if none has a price."""
-        return next(iter(self._printings.get(name_key(name), [])), None)
+        return next(iter(self._printings.get(card_key(name), [])), None)
 
     def unmatched(self, name: str) -> list[str]:
         """TCGplayer products with this card's name that have a price but
         couldn't be tied to an exact printing, so they aren't used."""
-        return list(self._unmatched.get(name_key(name), []))
+        return list(self._unmatched.get(card_key(name), []))
 
 
 def load_price_book(lj_cards: list[dict]) -> PriceBook:

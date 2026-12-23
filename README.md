@@ -51,22 +51,22 @@ That's it — Claude does the rest. Everything below is reference detail for whe
 
 ## Tools
 
-Fourteen tools are available in Claude once the server is running:
+These tools are available in Claude once the server is running:
 
 | Tool                  | What it does |
 |-----------------------|---|
 | `enrich_csv`          | Enriches a raw TCGPlayer export with Ink, Cost, Type, Subtypes, STR/WIL/Lore, Inkable, Keywords, and Abilities. Writes an enriched CSV and a dreamborn.ink-ready import file next to the input. `refresh_prices=True` also sets TCG Market Price to today's TCGplayer price of each exact printing. |
-| `lookup_card`         | Looks up any card by name. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
+| `lookup_card`         | Looks up any card by name: exact name first, then a bare character name (newest version), then a labelled close match. Unknown names get suggestions. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
 | `resolve_card`        | Fuzzy-resolves an informal, misspelled, or subtitle-less card name (e.g. "goofy musketeer", "elsa"). Returns a single confident match, a ranked top-3 to disambiguate, or nothing found. |
-| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and the cheapest printing on TCGplayer. For a single card it also lists the price of every printing and finish. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
+| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: each printing's set, number and rarity, plus cost, stats, per-format legality, and the cheapest printing on TCGplayer. For a single card it also lists the price of every printing and finish. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
 | `search_cards`        | Searches the full card pool by color, type, rarity, set, cost range, keyword, ability text, or subtype — with pagination. |
 | `find_song_synergies` | Finds every character that can sing a given song (or a raw cost threshold), split into Singer-keyword discount picks and plain cost-qualifiers. Optionally flags which ones you own. |
 | `filter_collection`   | Filters your collection to cards legal in a given format: `core`, `infinity`, `core_zh`, `core_ja`, or `poorcana`. |
 | `audit_csv`           | Compares an enriched collection against live API data and reports any stale or wrong fields. |
-| `analyze_deck`        | Analyzes a raw deck list (`4x Card Name` per line) for ink curve, inkable split, color split, card types, estimated lore/turn, and Core Constructed legality (60-card min, max 4 copies, ≤2 ink colors, no banned cards). |
+| `analyze_deck`        | Analyzes a raw deck list (`4x Card Name` per line) for ink curve, inkable split, color split, card types, estimated lore/turn, and Core Constructed legality (60-card min, copy limits, ≤2 ink colors, no banned cards, every card Core-legal today). Names it doesn't recognize are listed with suggestions, never swapped for a similar card. |
 | `analyze_game_log`    | Reviews a game from its pasted **duels.ink game log**: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips (missed or unspent ink, questing into a challenge, threats left alive too long, damage-sweeper exposure, ink choice). Pass your deck list or deck file for deck-specific tips. |
 | `what_am_i_missing`   | Compares a deck list against your collection: what you already own, what's missing or short, and the cost to complete it at the cheapest printing on TCGplayer (via tcgcsv.com). |
-| `build_deck`          | Automatically assembles a legal, curve-balanced ~60-card decklist for an ink pair/format, in one of 3 modes: `collection` (only cards you own), `ideal` (best deck regardless of ownership, priced to complete if you pass a collection CSV), or `market` (best deck, fully priced, ignoring ownership). Also builds for `format="coconut"` — Ravensburger's multiplayer singleton beta (up to 3 ink colors, 1 copy of everything except your chosen Coconut's associated character at up to 4). Pass `theme` (a classification like `"princess"`/`"detective"`, or a character name) to build a tribal deck — inks are auto-picked if you omit them — and `include_preview=True` to use cards from an announced set before it's legal. A heuristic curve/keyword-value builder, not a synergy/combo detector. |
+| `build_deck`          | Automatically assembles a legal, curve-balanced ~60-card decklist for an ink pair/format, in one of 3 modes: `collection` (only cards you own), `ideal` (best deck regardless of ownership, priced to complete if you pass a collection CSV), or `market` (best deck, fully priced, ignoring ownership). Also builds for `format="coconut"` — Ravensburger's multiplayer singleton beta (up to 3 ink colors including the Coconut's own — both, for a dual-ink Coconut — and 1 copy of everything except your chosen Coconut's associated character, and any other card its text names, at up to 4). Pass `theme` (a classification like `"princess"`/`"detective"`, or a character name) to build a tribal deck — inks are auto-picked if you omit them — and `include_preview=True` to use cards from an announced set before it's legal. A heuristic curve/keyword-value builder, not a synergy/combo detector. |
 | `build_sealed_deck`   | Builds the best 40-card **Sealed / prerelease** deck from an opened card pool (6 packs, ~72 cards). Takes one card per line — names (informal/misspelled is fine) or the collector numbers printed on the cards (`123`, `123/204`), so a photo of the pool can be transcribed by your MCP client and passed straight in. Sealed rules: 40-card minimum, no ink limit, no copy limit. Ranks every ink pair by pool depth, builds around the deepest one, splashes extra inks only when needed to reach 40, and lists the best sideboard cards plus any ambiguous/unrecognized lines (never guessed). |
 | `get_meta`            | Returns a hand-maintained Core Constructed metagame snapshot: every two-ink pair's tier, rough meta share, and playstyle, plus recent tournament results — optionally filtered to one pair (`ink_colors="Emerald,Steel"`). With `event=` ("nac", "asia", "kobe", …) returns that tournament's full standings and decklists instead. Not a live fetch — there's no free structured feed for this the way there is for card data — so it's a versioned snapshot bundled at release time, and says so explicitly in its own output. |
 
@@ -230,9 +230,9 @@ Useful after a new set releases or if a card's data looks wrong. Compares every 
 
 > "Analyze this deck: 4x Goofy - Musketeer, 4x Elsa - Spirit of Winter, ..." (paste a full list, one card per line)
 
-Accepts `4x Card Name` or `4 Card Name`; quantity defaults to 1 if omitted. Lines starting with `#` or `//` are treated as comments.
+Accepts `4x Card Name`, `4 Card Name`, `4× Card Name`, `Card Name x4` or `Card Name (4)`; quantity defaults to 1 if omitted. Set tags (`[WHI] 133`, `(WHI) 133`), `#` or `//` comments and section headers such as `Characters (24)` are ignored. Cards under a `Sideboard` or `Maybeboard` header are left out, and the reply says how many.
 
-Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, max 4 copies of any card, at most 2 ink colors), and any card names that couldn't be resolved.
+Returns: ink curve (1-2/3-4/5-6/7+ cost brackets), inkable vs. uninkable count, color split, card type split, an estimated lore-per-turn (sum of Character lore values), a Core Constructed legality check (60-card minimum, copy limits, at most 2 ink colors, ban list, and whether every card is Core-legal today, naming the ones that aren't), and any card names that weren't recognized, with suggestions. Unrecognized cards aren't counted, and until they're fixed a check shows `?` instead of `✓`.
 
 ### Review a duels.ink game
 
@@ -250,7 +250,7 @@ The review replays the game: lore, ink and both boards, your hand (from your own
 
 > "How much would it cost to finish this Amber/Steel list?"
 
-Same deck list format as `analyze_deck`. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. Cards you're short on are priced at their cheapest printing on TCGplayer today, and each line names that printing (set, number, finish), since gameplay is identical across printings. Prices come from [tcgcsv.com](https://tcgcsv.com), a daily mirror, and are cached for 24h, so the first call of the day takes about 10 seconds longer. If a set can't be downloaded, its last prices are used and dated. A card without any TCGplayer price uses the price saved in your CSV, marked as such, but never that of an Enchanted, Epic, Iconic or promo copy.
+Same deck list format as `analyze_deck`. Card names are matched ignoring accents, punctuation and case, so TCGPlayer spellings count as owned. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. Cards you're short on are priced at their cheapest printing on TCGplayer today, and each line names that printing (set, number, finish), since gameplay is identical across printings. Prices come from [tcgcsv.com](https://tcgcsv.com), a daily mirror, and are cached for 24h, so the first call of the day takes a few seconds longer. If a set can't be downloaded, its last prices are used and dated. A card without any TCGplayer price uses the price saved in your CSV, marked as such, but never that of an Enchanted, Epic, Iconic or promo copy.
 
 ---
 
@@ -362,7 +362,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-355 tests, no network calls required. CI runs the full suite on Python 3.11, 3.12, and 3.13 on every pull request and on push to `main` (see [`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
+The tests need no network calls. CI runs the full suite on Python 3.11, 3.12, and 3.13 on every pull request and on push to `main` (see [`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
 
 ---
 
@@ -383,8 +383,8 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 | Their raw TCGPlayer export turned into a real database | `enrich_csv` | — |
 | To bring stale prices up to date without re-exporting | `enrich_csv` with `refresh_prices=True` | manually curling TCGPlayer |
 | Stats on a card whose exact name they gave you | `lookup_card` | — |
-| A card by an informal, partial, or misspelled name (e.g. "goofy musketeer", "big pete", "elsa") | `resolve_card` | `lookup_card` — it only does plain substring matching and will falsely report "not found" for anything without exact dashes/spelling |
-| Which printing of a card is legal in a format / cheapest to buy / whether it got an Enchanted | `list_printings` (pass `fmt` for a legality column) | `lookup_card` — it silently returns only the newest printing |
+| A card by an informal, partial, or misspelled name (e.g. "goofy musketeer", "big pete", "elsa") | `resolve_card` | `lookup_card` — for a bare character name it shows only the newest version, and for a vague name it returns suggestions instead of a card |
+| Which printing of a card is legal in a format / cheapest to buy / whether it got an Enchanted | `list_printings` (pass `fmt` for a legality column) | `lookup_card` — it shows only the newest printing |
 | To browse/filter the whole card pool (by color, type, rarity, set, cost, keyword, ability text, subtype) | `search_cards` | — |
 | Singer combos / "who can sing this song for free" | `find_song_synergies` | — |
 | Format legality of their collection (Core, Infinity, Poorcana, etc.) | `filter_collection` | — |
@@ -394,13 +394,13 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 | "Build me a [princess / detective / Stitch] deck" | `build_deck(theme=...)` — omit `ink_colors` to auto-pick the best pair, or pass the user's inks | filtering `search_cards` by subtype and assembling by hand |
 | "Build me a deck for [ink pair]" | `build_deck` — ask which of the 3 modes (`collection`/`ideal`/`market`) first if the user hasn't said | manually assembling a decklist from `search_cards` results |
 | "Review my game" / a pasted duels.ink game log | `analyze_game_log` — if you don't know which deck they were on, ask, then pass `deck_list` or `deck_path` | reading the log by hand |
-| A Format Coconut card's real ability ("what does the Robin Hood Coconut do?") | `lookup_card(name, format="coconut")` | plain `lookup_card` — four Coconut names collide with unrelated printed cards |
+| A Format Coconut card's real ability ("what does the Robin Hood Coconut do?") | `lookup_card(name, format="coconut")` | plain `lookup_card` — some Coconut names collide with unrelated printed cards |
 | "Here's my prerelease / sealed pool" (a list or a photo of opened cards) | `build_sealed_deck` — for a photo, read each card's collector number (or name) into one line per card, then confirm any ambiguous/unrecognized lines with the user | `build_deck` (Constructed rules: 60 cards, 4-copy limit, 2 inks) |
 
 ### Hard rules
 
 1. **Always pass absolute paths** for `csv_path` / `input_path` / `collection_csv`. Relative paths resolve against the server process's cwd, not the user's — this fails silently or points at the wrong file. If you don't have an absolute path, ask the user or find the file first.
-2. **Default to `resolve_card` over `lookup_card`** unless the user gave you a name you're confident is exact and correctly spelled. When in doubt, `resolve_card` is strictly more forgiving and costs nothing extra.
+2. **Default to `resolve_card` over `lookup_card`** unless the user gave you a name you're confident is exact and correctly spelled. When in doubt, `resolve_card` lists the possible cards and costs nothing extra.
 3. **Never hand-roll price lookups.** `list_printings`, `what_am_i_missing`, and `build_deck` already look up TCGplayer prices (via tcgcsv.com, cached 24h) and find the cheapest printing. Don't `curl` TCGPlayer or scrape prices yourself.
 4. **Gameplay is identical across printings** (base, Enchanted, Epic, promo — same name, cost, stats, abilities). Prices are not: each belongs to one set, number and finish. Every price-aware tool already picks the cheapest printing and names it; don't second-guess a suspiciously low result, and don't treat rarity as a gameplay signal. Use `list_printings` when the user needs the per-printing breakdown (which one is legal in a format, which is cheapest, whether it got an Enchanted).
 5. **If a user says data looks wrong or stale**, suggest `lorcana-mcp cache clear` before assuming a tool is broken — card and price data is cached 24h.
@@ -415,7 +415,7 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 
 ### If you're modifying this codebase
 
-- Run `pytest` before and after any change — 355 tests, all network-free (external calls are mocked; `tests/conftest.py` also disables the PyPI update check).
+- Run `pytest` before and after any change — the tests are all network-free (external calls are mocked; `tests/conftest.py` also disables the PyPI update check).
 - Code layout: pure/testable logic lives in `api.py` (card data + fuzzy matching), `pricing.py` (TCGplayer price of every exact printing), `cache.py` (disk + in-memory download cache), `deck.py` (deck list parsing/analysis), `deckbuilder.py` (Constructed deck synthesis), `sealed.py` (Sealed pool resolution + 40-card builds), `enricher.py` (CSV pipeline), `meta.py` + `tournaments.py` (bundled metagame/tournament snapshot), and `update_check.py` (PyPI version check). `server.py` only wraps those as MCP tools and formats output — keep it that way rather than putting logic directly in tool functions. `lorcana_mcp/data/allcards_fallback.json.gz` is the offline card-data fallback (refresh with `scripts/update_fallback_snapshot.py`).
 - A release bumps the version in **four files** (`pyproject.toml`, `server.json`, `packaging/mcpb/pyproject.toml` — both its `version` and the `lorcana-mcp==` pin — and `packaging/mcpb/manifest.json`), adds a `CHANGELOG.md` entry, and updates this README + `docs/INSTALL.md` if tool behavior changed. Check `git log` for the `chore: release X.Y.Z` pattern.
 - Publishing is a separate, explicit step (`python -m build`, `twine upload`, `mcp-publisher publish`) — never assume a version bump in `pyproject.toml` means it's live on PyPI or the registry. Check before telling a user a feature is "available."

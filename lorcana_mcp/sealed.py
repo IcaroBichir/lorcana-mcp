@@ -20,8 +20,8 @@ from __future__ import annotations
 import re
 from itertools import combinations
 
-from .api import _card_colors, _card_score, _tokenize, dedupe_by_full_name
-from .deck import parse_deck_list
+from .api import _card_colors, _card_score, _query_tokens, _tokenize, card_full_name, card_key, dedupe_by_full_name
+from .deck import parse_deck_sections
 from .deckbuilder import (
     _color_subset_ok as _lower_subset_ok, allocate_deck, compute_shift_synergy, curve_targets, score_card,
 )
@@ -45,6 +45,8 @@ _NUMBER_RE = re.compile(
 )
 
 _HASH_NUMBER_RE = re.compile(r"^(\s*(?:\d+\s*[xX]?\s+)?)#\s*(?=\d)", re.MULTILINE)
+# "Name (45)": in a pool that is a collector number, not 45 copies.
+_BRACKET_NUMBER_RE = re.compile(r"(?<=\S)[ \t]*[(\[][ \t]*\d{2,3}[ \t]*[)\]][ \t]*$", re.MULTILINE)
 
 # A name query resolves when the best card clears this score and is clearly
 # ahead of the runner-up. Mirrors api.resolve_card's thresholds, slightly
@@ -74,7 +76,7 @@ def _resolve_line(
                 return c, []
         return None, []
 
-    tokens = _tokenize(query)
+    tokens = _query_tokens(query)
     if not tokens:
         return None, []
     token_set = set(tokens)
@@ -118,7 +120,10 @@ def resolve_pool(pool_text: str, lj_cards: list[dict], set_code: str | None) -> 
     # "#123" is a collector number here, not a comment — un-hash it before
     # the shared deck-list parser (which skips "#" lines) sees it.
     pool_text = _HASH_NUMBER_RE.sub(r"\1", pool_text)
-    for qty, line in parse_deck_list(pool_text):
+    pool_text = _BRACKET_NUMBER_RE.sub("", pool_text)
+    names = {card_key(card_full_name(c)) for c in everything}
+    main, side = parse_deck_sections(pool_text, lambda text: card_key(text) in names)
+    for qty, line in main + side:  # every opened card is in the pool
         card, candidates = _resolve_line(line, set_cards, scoped, everything)
         if card is None:
             if candidates:
@@ -165,31 +170,40 @@ def rank_ink_pairs(pool: list[tuple[dict, int]], deck_size: int = SEALED_DECK_SI
 
 
 def _choose_splashes(pool: list[tuple[dict, int]], core: set[str], deck_size: int) -> list[str]:
-    """Add the fewest extra inks needed to reach `deck_size` playable copies,
-    each time picking the ink whose best cards add the most score for the
+    """Add extra inks until `deck_size` copies are playable, each time picking
+    the ink (or pair of inks) whose best cards add the most score for the
     slots still open."""
     colors = set(core)
     splashes: list[str] = []
-    while len(_copy_scores(pool, colors)) < deck_size:
-        need = deck_size - len(_copy_scores(pool, colors))
-        best_color, best_gain = None, 0.0
-        for c in INK_COLORS:
-            if c in colors:
-                continue
+    while (need := deck_size - len(_copy_scores(pool, colors))) > 0:
+        extra = _best_splash(pool, colors, need)
+        if not extra:
+            break  # every playable card is already in reach
+        colors.update(extra)
+        splashes.extend(extra)
+    return splashes
+
+
+def _best_splash(pool: list[tuple[dict, int]], colors: set[str], need: int) -> tuple[str, ...]:
+    """The inks to add next: one ink if any single ink unlocks cards, else a
+    pair (a dual-ink card can need two new inks at once). () if nothing does."""
+    missing = [c for c in INK_COLORS if c not in colors]
+    for size in (1, 2):
+        best: tuple[str, ...] = ()
+        best_gain = 0.0
+        for extra in combinations(missing, size):
             gained = [
                 score_card(card)
                 for card, qty in pool
-                if _color_subset_ok(card, colors | {c}) and not _color_subset_ok(card, colors)
+                if _color_subset_ok(card, colors | set(extra)) and not _color_subset_ok(card, colors)
                 for _ in range(qty)
             ]
             gain = sum(sorted(gained, reverse=True)[:need])
-            if gained and (best_color is None or gain > best_gain):
-                best_color, best_gain = c, gain
-        if best_color is None:
-            break  # the whole pool is smaller than deck_size
-        colors.add(best_color)
-        splashes.append(best_color)
-    return splashes
+            if gained and (not best or gain > best_gain):
+                best, best_gain = extra, gain
+        if best:
+            return best
+    return ()
 
 
 def build_sealed_deck(
