@@ -73,8 +73,12 @@ def is_quest_set(set_name: str) -> bool:
 
 def is_quest_only_row(row: dict) -> bool:
     """True for an enriched collection row that is a quest-only card: an
-    Illumineer's Quest row with no regular printing (blank Card Type)."""
-    return is_quest_set(row.get("Set Name", "")) and not (row.get("Card Type") or "").strip()
+    Illumineer's Quest row with no regular printing (blank Card Type).
+
+    A raw export has no Card Type column, so it can't tell. Those rows count as
+    playable: most are reprints, and no playable card shares a quest-only name."""
+    return ("Card Type" in row and is_quest_set(row.get("Set Name", ""))
+            and not (row["Card Type"] or "").strip())
 
 
 # Promo card name → LorcanaJSON setCode where the promo entry lives

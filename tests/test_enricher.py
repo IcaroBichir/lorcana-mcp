@@ -389,6 +389,11 @@ class TestQuestCards:
         assert is_quest_only_row(_VINE)
         assert not is_quest_only_row({"Set Name": "Hyperia City", "Card Type": ""})
 
+    def test_raw_export_without_card_types_keeps_quest_reprints(self):
+        from lorcana_mcp.api import is_quest_only_row
+        raw = {k: v for k, v in _FOIL.items() if k != "Card Type"}
+        assert not is_quest_only_row(raw)
+
     def test_dreamborn_rows(self):
         lj = [{"fullName": "Mr. Incredible - Super Strong", "setCode": "12", "number": 127},
               {"fullName": "Mr. Incredible - Super Strong", "setCode": "12", "number": 243}]
