@@ -1,6 +1,14 @@
 """Tests for deckbuilder.py — deck-list synthesis (pure logic, no network)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
+import random
+
+from lorcana_mcp.names import name_key
 from lorcana_mcp.deckbuilder import (
     rotation_safe_set_codes,
     preview_set_codes,
@@ -18,6 +26,7 @@ from lorcana_mcp.deckbuilder import (
     compute_shift_synergy,
     _shift_target_names,
     compute_coconut_synergy,
+    _COCONUT_SYNERGY_TAGS,
     ensure_coconut_associated_card,
 )
 
@@ -657,13 +666,25 @@ class TestComputeCoconutSynergy:
 
 
 class TestEnsureCoconutAssociatedCard:
-    def test_noop_when_already_present(self):
+    def test_noop_when_already_at_the_cap(self):
         associated = _card("Scar - Finally King", 3, "Character", ["Steel"])
-        picks = [(associated, 2)]
+        picks = [(associated, 4)]
         result = ensure_coconut_associated_card(
             picks, [associated], "Scar - Finally King", max_copies_fn=lambda c: 4,
         )
         assert result == picks
+
+    def test_tops_up_a_partial_associated_card(self):
+        associated = _card("Scar - Finally King", 6, "Character", ["Steel"], strength=1, willpower=1, lore=1)
+        fillers = [_card(f"Filler {i}", 1, "Character", ["Steel"]) for i in range(5)]
+        picks = [(associated, 1)] + [(f, 1) for f in fillers]
+
+        result = ensure_coconut_associated_card(
+            picks, [associated, *fillers], "Scar - Finally King", max_copies_fn=lambda c: 4,
+        )
+
+        assert {c["fullName"]: q for c, q in result}["Scar - Finally King"] == 4
+        assert sum(q for _, q in result) == 6  # total held constant
 
     def test_forces_in_missing_card_trimming_weakest_picks(self):
         associated = _card("Scar - Finally King", 6, "Character", ["Steel"], strength=1, willpower=1, lore=1)
@@ -728,3 +749,76 @@ class TestEnsureCoconutAssociatedCard:
         picks = [(weak, 1)]
         result = ensure_coconut_associated_card(picks, [weak], "", max_copies_fn=lambda c: 4)
         assert result == picks
+
+
+def test_backfill_never_exceeds_the_copy_cap_and_reaches_60():
+    rng = random.Random(0)
+    for _ in range(200):
+        pool = [
+            _card(f"Fake {i}", rng.randint(1, 8),
+                  rng.choice(["Character", "Action", "Item", "Location"]), ["Amber"])
+            for i in range(rng.randint(1, 30))
+        ]
+        caps = {c["fullName"]: rng.randint(0, 4) for c in pool}
+        picks = allocate_deck(pool, max_copies_fn=lambda c: caps[c["fullName"]])
+        assert len({c["fullName"] for c, _ in picks}) == len(picks)
+        assert all(q <= caps[c["fullName"]] for c, q in picks)
+        assert sum(q for _, q in picks) == min(60, sum(caps.values()))
+
+
+class TestCoconutTagTable:
+    def test_tag_table_lists_exactly_the_pool(self):
+        # Untagged cards are listed too, with [], so a new card can't be missed.
+        path = Path(__file__).parent / "fixtures" / "coconut_pool_names.json"
+        keys = {name_key(n) for n in json.loads(path.read_text(encoding="utf-8"))}
+        assert {name_key(n) for n in _COCONUT_SYNERGY_TAGS} == keys
+
+    @pytest.mark.parametrize("coconut, card", [
+        ("Poca\xadhontas", _card("Questor", 3, "Character", ["Amber"], lore=2)),
+        ("Robin Hood", _card("Robin Hood - Archer", 3, "Character", ["Emerald"])),
+        ("Belle & Beast", _card("Big One", 5, "Character", ["Ruby"])),
+        ("Maui", _card("Big Action", 4, "Action", ["Ruby"])),
+    ])
+    def test_tags_follow_the_ability_text(self, coconut, card):
+        bonus = compute_coconut_synergy([card], _coconut(coconut, "Something Else"))
+        assert bonus == {card["fullName"]: 2.0}
+
+    def test_dumbo_wants_characters_with_exert_abilities(self):
+        user = _card("User", 2, "Character", ["Amethyst"])
+        user["abilities"] = [{"type": "activated", "costs": ["⟳"]}]
+        other = _card("Other", 2, "Character", ["Amethyst"])
+        bonus = compute_coconut_synergy([user, other], _coconut("Dumbo", "Something Else"))
+        assert list(bonus) == ["User"]
+
+
+class TestCandidatePoolPrintings:
+    def _printing(self, set_code, rarity, number=1):
+        card = _card("Reprinted Card", 2, "Character", ["Amber"])
+        card.update(setCode=set_code, rarity=rarity, number=number)
+        return card
+
+    def test_lower_rarity_reprint_counts_for_poorcana(self):
+        cards = [self._printing("1", "Rare"), self._printing("9", "Uncommon")]
+        pool = build_candidate_pool(cards, ["Amber"], "poorcana")
+        assert [c["setCode"] for c in pool] == ["9"]
+
+    def test_non_promo_printing_represents_the_card(self):
+        cards = [self._printing("9", "Special", 1), self._printing("9", "Common", 2)]
+        lookup = {("9", 1): _duels_entry(), ("9", 2): _duels_entry()}
+        pool = build_candidate_pool(cards, ["Amber"], "core", duels_lookup=lookup)
+        assert [c["rarity"] for c in pool] == ["Common"]
+
+    def test_reprint_in_a_rotation_safe_set_counts(self):
+        cards = [self._printing("9", "Common"), self._printing("13", "Common")]
+        lookup = {("9", 1): _duels_entry(), ("13", 1): _duels_entry()}
+        pool = build_candidate_pool(
+            cards, ["Amber"], "core", duels_lookup=lookup, rotation_safe_codes={"13"},
+        )
+        assert [c["setCode"] for c in pool] == ["13"]
+
+
+@pytest.mark.parametrize("limit, expected", [(2, 2), (99, 4), (None, 4)])
+def test_printed_copy_limit_is_respected_but_never_above_4(limit, expected):
+    card = _card("Limited Card", 2, "Item", ["Amber"])
+    card["maxCopiesInDeck"] = limit
+    assert [q for _, q in allocate_deck([card])] == [expected]

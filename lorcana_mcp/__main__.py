@@ -1,13 +1,32 @@
 from __future__ import annotations
 
+import sys
+
 import click
 from importlib.metadata import version as _pkg_version
 
 
-@click.group()
+def _stdin_is_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+@click.group(invoke_without_command=True)
 @click.version_option(version=_pkg_version("lorcana-mcp"), prog_name="lorcana-mcp")
-def cli() -> None:
-    """Lorcana MCP server — connect Claude to your Disney Lorcana collection."""
+@click.pass_context
+def cli(ctx: click.Context) -> None:
+    """Lorcana MCP server — connect Claude to your Disney Lorcana collection.
+
+    With no command, starts the server (same as `serve`).
+    """
+    if ctx.invoked_subcommand is None:
+        if _stdin_is_terminal():
+            # stderr only: stdout carries the MCP protocol.
+            click.echo(
+                "lorcana-mcp: server is waiting for an MCP client. "
+                "Run `lorcana-mcp --help` to list commands (Ctrl-D to quit).",
+                err=True,
+            )
+        ctx.invoke(serve)
 
 
 @cli.command()

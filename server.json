@@ -13,12 +13,16 @@
       "registryType": "pypi",
       "identifier": "lorcana-mcp",
       "version": "2.11.1",
-      "runtime": "python",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ],
       "transport": {
         "type": "stdio"
-      },
-      "installInstructions": "pip install lorcana-mcp",
-      "command": "lorcana-mcp serve"
+      }
     }
   ]
 }

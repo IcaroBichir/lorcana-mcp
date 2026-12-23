@@ -3,12 +3,18 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from lorcana_mcp.names import name_key
+
+_POOL_NAMES = json.loads(
+    (Path(__file__).parent / "fixtures" / "coconut_pool_names.json").read_text(encoding="utf-8")
+)
 
 # ── tool registration ──────────────────────────────────────────────────────────
 
@@ -633,12 +639,10 @@ class TestBuildDeckValidation:
         result = build_deck("Amber,Ruby,Steel", format="core")
         assert "allows at most 2" in result
 
-    def test_up_to_6_colors_allowed_for_infinity(self):
+    def test_infinity_is_limited_to_2_inks(self):
         from lorcana_mcp.server import build_deck
-        with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]):
-            result = build_deck("Amber,Amethyst,Emerald,Ruby,Sapphire,Steel", format="infinity")
-        assert "allows at most" not in result
+        result = build_deck("Amber,Ruby,Steel", format="infinity")
+        assert "allows at most 2" in result
 
     def test_collection_mode_requires_csv(self):
         from lorcana_mcp.server import build_deck
@@ -980,3 +984,135 @@ class TestBuildDeckCoconutBuild:
             result = build_deck("Steel", format="coconut", coconut_card="Scar", mode="ideal")
         mock_duels.assert_not_called()  # coconut needs no legality lookup at all
         assert "Decklist (60 cards)" in result
+
+
+class TestBuildDeckDualInkCoconut:
+    _POOL = [_coconut_card("Duo", "Friends", "Amber-Emerald", "Amber Character 1-0")]
+
+    def test_needs_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="Duo")
+        assert "must include Amber and Emerald" in result
+
+    def test_builds_with_both_inks(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber,Emerald", format="coconut", coconut_card="Duo", mode="ideal")
+        assert "Coconut: Duo - Friends" in result
+
+    def test_menu_filtered_by_either_ink_includes_it(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=self._POOL):
+            assert "Duo - Friends" in build_deck("Emerald", format="coconut")
+
+
+class TestCoconutPoolData:
+    def test_focus_hints_match_pool_names(self):
+        from lorcana_mcp.server import _COCONUT_FOCUS
+        keys = {name_key(n) for n in _POOL_NAMES}
+        assert {name_key(n) for n in _COCONUT_FOCUS} <= keys
+
+    def test_soft_hyphen_name_resolves_and_is_cleaned(self):
+        from lorcana_mcp import api
+        raw = [{"name": "Poca\xadhontas", "subtitle": "Peacekeeper", "color": "Amber",
+                "associatedCardName": "Poca\xadhontas - Peacekeeper"}]
+        with patch.object(api._cache, "get", return_value=raw):
+            pool = api.fetch_format_coconut_cards()
+        assert pool[0]["name"] == "Pocahontas"
+        assert pool[0]["associatedCardName"] == "Pocahontas - Peacekeeper"
+        for coconuts in (pool, raw):
+            assert api.resolve_coconut_card("Pocahontas", coconuts) is coconuts[0]
+
+    def test_unmatched_name_reports_the_real_pool_size(self):
+        from lorcana_mcp.server import build_deck
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=_COCONUT_POOL):
+            result = build_deck("Amber", format="coconut", coconut_card="zzz")
+        assert f"any of the {len(_COCONUT_POOL)} beta" in result
+
+    def test_coconut_without_tags_still_builds(self):
+        from lorcana_mcp.server import build_deck
+        pool = [_coconut_card("Brand New", "Card", "Amber", "Amber Character 1-0")]
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=pool), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_bd_abundant_pool()[0]):
+            result = build_deck("Amber", format="coconut", coconut_card="Brand New", mode="ideal")
+        assert "Coconut: Brand New - Card" in result
+
+
+class TestServerVersion:
+    def test_reports_the_package_version(self):
+        from importlib.metadata import version
+        from lorcana_mcp.server import mcp
+        options = mcp._mcp_server.create_initialization_options()
+        assert options.server_version == version("lorcana-mcp")
+
+    def test_missing_private_attribute_is_ignored(self):
+        from lorcana_mcp.server import _set_server_version
+        _set_server_version(object())
+
+
+def test_user_visible_text_is_self_contained():
+    import asyncio
+    from lorcana_mcp.server import _BUILD_DECK_DISCLAIMER, mcp
+    texts = [_BUILD_DECK_DISCLAIMER, mcp.instructions]
+    texts += [t.description for t in asyncio.run(mcp.list_tools())]
+    assert not any("CLAUDE.md" in t for t in texts)
+    assert "list_printings" in mcp.instructions
+
+
+class TestCoconutNamedCopies:
+    _RULES = [
+        {"effect": "You can have up to 4 copies of Fox - Wily in your deck."},
+        {"effect": "You can have up to 4 copies of an item card named Pawpsicle in your deck."},
+        {"effect": "Once during your turn, you may banish 4 of your items."},
+    ]
+
+    def _coconut(self):
+        card = _coconut_card("Fox", "Wily", "Amber", "Fox - Wily")
+        card["abilities"] = self._RULES
+        return card
+
+    def test_named_card_fills_to_4_beside_the_associated_card(self):
+        from lorcana_mcp.server import build_deck
+        cards = _bd_abundant_pool()[0]
+        # Both deliberately too weak and expensive to be picked on score.
+        for n, (name, ctype) in enumerate([("Fox - Wily", "Character"), ("Pawpsicle", "Item")]):
+            card = _bd_card(name, 7, ctype, "Amber", number=900 + n)
+            card.update(strength=0, willpower=0, lore=0)
+            cards.append(card)
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards):
+            result = build_deck("Amber", format="coconut", coconut_card="Fox", mode="ideal")
+        assert "4x Fox - Wily" in result and "4x Pawpsicle" in result
+        assert "Decklist (60 cards)" in result
+        assert "Up to 4 copies of **Pawpsicle** allowed" in result
+        assert "OK: singleton respected (only Fox - Wily and Pawpsicle" in result
+        assert "item card named Pawpsicle" in result  # its own sentence stays
+        assert "up to 4 copies of Fox - Wily in your deck" not in result
+
+    def test_menu_and_lookup_hide_only_the_associated_sentence(self):
+        from lorcana_mcp.server import build_deck, lookup_card
+        with patch("lorcana_mcp.server.fetch_format_coconut_cards", return_value=[self._coconut()]):
+            outputs = [build_deck(format="coconut"), lookup_card("Fox", format="coconut")]
+        for out in outputs:
+            assert "item card named Pawpsicle" in out
+            assert "copies of Fox - Wily in your deck" not in out
+
+
+def test_collection_build_respects_printed_copy_limit(csv_file):
+    from lorcana_mcp.server import build_deck
+    card = _bd_card("Glass Slipper", 2, "Item", "Amber")
+    card["maxCopiesInDeck"] = 2
+    path = csv_file([{"Product Name": "Glass Slipper", "Add to Quantity": "4"}])
+    with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[card]), \
+         patch("lorcana_mcp.server.fetch_duels_ink", return_value=[_bd_duels("9", 1)]):
+        result = build_deck("Amber", mode="collection", collection_csv=path)
+    assert "2x Glass Slipper" in result
+
+
+def test_the_alone_matches_no_coconut_card():
+    from lorcana_mcp.api import resolve_coconut_card
+    pool = [_coconut_card("The Black Cauldron", "", "Amber", "The Black Cauldron")]
+    assert resolve_coconut_card("the", pool) is None
+    assert resolve_coconut_card("the black cauldron", pool) is pool[0]
