@@ -55,17 +55,17 @@ Fourteen tools are available in Claude once the server is running:
 
 | Tool                  | What it does |
 |-----------------------|---|
-| `enrich_csv`          | Enriches a raw TCGPlayer export with Ink, Cost, Type, Subtypes, STR/WIL/Lore, Inkable, Keywords, and Abilities. Writes an enriched CSV and a dreamborn.ink-ready import file next to the input. `refresh_prices=True` also refreshes TCG Market Price with a live tcgcsv.com lookup. |
+| `enrich_csv`          | Enriches a raw TCGPlayer export with Ink, Cost, Type, Subtypes, STR/WIL/Lore, Inkable, Keywords, and Abilities. Writes an enriched CSV and a dreamborn.ink-ready import file next to the input. `refresh_prices=True` also sets TCG Market Price to today's TCGplayer price of each exact printing. |
 | `lookup_card`         | Looks up any card by name. Returns full stats, ability text, format legality (including the official ban list), and card image URL. `format="coconut"` looks up a Format Coconut card instead. |
 | `resolve_card`        | Fuzzy-resolves an informal, misspelled, or subtitle-less card name (e.g. "goofy musketeer", "elsa"). Returns a single confident match, a ranked top-3 to disambiguate, or nothing found. |
-| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and cheapest market price. Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
+| `list_printings`      | Lists every printing of a card — or every card sharing a character name — side by side: set, number(s), cost, stats, rarity, per-format legality, and the cheapest printing on TCGplayer (price, number, finish). Optional `fmt` adds a ✓/✗ legality column. For "which printing of X is Core-legal / cheapest?". |
 | `search_cards`        | Searches the full card pool by color, type, rarity, set, cost range, keyword, ability text, or subtype — with pagination. |
 | `find_song_synergies` | Finds every character that can sing a given song (or a raw cost threshold), split into Singer-keyword discount picks and plain cost-qualifiers. Optionally flags which ones you own. |
 | `filter_collection`   | Filters your collection to cards legal in a given format: `core`, `infinity`, `core_zh`, `core_ja`, or `poorcana`. |
 | `audit_csv`           | Compares an enriched collection against live API data and reports any stale or wrong fields. |
 | `analyze_deck`        | Analyzes a raw deck list (`4x Card Name` per line) for ink curve, inkable split, color split, card types, estimated lore/turn, and Core Constructed legality (60-card min, max 4 copies, ≤2 ink colors, no banned cards). |
 | `analyze_game_log`    | Reviews a game from its pasted **duels.ink game log**: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips (missed or unspent ink, questing into a challenge, threats left alive too long, damage-sweeper exposure, ink choice). Pass your deck list or deck file for deck-specific tips. |
-| `what_am_i_missing`   | Compares a deck list against your collection: what you already own, what's missing or short, and a live TCGPlayer cost estimate (via tcgcsv.com) to complete it. |
+| `what_am_i_missing`   | Compares a deck list against your collection: what you already own, what's missing or short, and the cost to complete it at the cheapest printing on TCGplayer (via tcgcsv.com). |
 | `build_deck`          | Automatically assembles a legal, curve-balanced ~60-card decklist for an ink pair/format, in one of 3 modes: `collection` (only cards you own), `ideal` (best deck regardless of ownership, priced to complete if you pass a collection CSV), or `market` (best deck, fully priced, ignoring ownership). Also builds for `format="coconut"` — Ravensburger's multiplayer singleton beta (up to 3 ink colors, 1 copy of everything except your chosen Coconut's associated character at up to 4). Pass `theme` (a classification like `"princess"`/`"detective"`, or a character name) to build a tribal deck — inks are auto-picked if you omit them — and `include_preview=True` to use cards from an announced set before it's legal. A heuristic curve/keyword-value builder, not a synergy/combo detector. |
 | `build_sealed_deck`   | Builds the best 40-card **Sealed / prerelease** deck from an opened card pool (6 packs, ~72 cards). Takes one card per line — names (informal/misspelled is fine) or the collector numbers printed on the cards (`123`, `123/204`), so a photo of the pool can be transcribed by your MCP client and passed straight in. Sealed rules: 40-card minimum, no ink limit, no copy limit. Ranks every ink pair by pool depth, builds around the deepest one, splashes extra inks only when needed to reach 40, and lists the best sideboard cards plus any ambiguous/unrecognized lines (never guessed). |
 | `get_meta`            | Returns a hand-maintained Core Constructed metagame snapshot: every two-ink pair's tier, rough meta share, and playstyle, plus recent tournament results — optionally filtered to one pair (`ink_colors="Emerald,Steel"`). With `event=` ("nac", "asia", "kobe", …) returns that tournament's full standings and decklists instead. Not a live fetch — there's no free structured feed for this the way there is for card data — so it's a versioned snapshot bundled at release time, and says so explicitly in its own output. |
@@ -164,7 +164,7 @@ To refresh prices on demand without re-exporting from TCGPlayer:
 
 > "Re-enrich my collection at /Users/me/lorcana/enriched_Lorcana_063026.csv and refresh prices"
 
-`refresh_prices=True` overwrites each row's TCG Market Price with a live tcgcsv.com lookup for that exact printing — useful when an enriched CSV's prices are stale.
+`refresh_prices=True` sets each row's TCG Market Price to today's TCGplayer market price of that exact printing: its own Product ID, card number and finish (Normal, Holofoil, Cold Foil). A row whose finish has no price keeps its old one, and the summary says how many did.
 
 ### Look up a card
 
@@ -250,7 +250,7 @@ The review replays the game: lore, ink and both boards, your hand (from your own
 
 > "How much would it cost to finish this Amber/Steel list?"
 
-Same deck list format as `analyze_deck`. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. For cards you're short on (own at least one printing already), the cost comes straight from the CSV's own TCG Market Price column — no network call needed. Only cards you own zero copies of fall back to a live TCGPlayer lookup via [tcgcsv.com](https://tcgcsv.com) (cheapest printing across all sets/rarities, since gameplay is identical), and even then only if at least one card actually needs it. Live price data is cached for 24h, so the first call that needs it takes a bit longer while it warms up.
+Same deck list format as `analyze_deck`. Cross-references against your enriched collection CSV, then splits results into cards you already have enough of and cards you're missing or short on. Cards you're short on are priced at their cheapest printing on TCGplayer today, and each line names that printing (set, number, finish), since gameplay is identical across printings. Prices come from [tcgcsv.com](https://tcgcsv.com), a daily mirror, and are cached for 24h, so the first call takes a few seconds longer. If a live price isn't available, the price saved in your CSV is used and marked as such.
 
 ---
 
@@ -280,7 +280,7 @@ The enricher adds these 10 columns to the raw TCGPlayer export:
 | [LorcanaJSON](https://lorcanajson.org) | All sets (1–14+) | Card data for every set |
 | [lorcana-api.com](https://lorcana-api.com) | Sets 1–11 | Fallback for a card LorcanaJSON lacks |
 | [duels.ink](https://duels.ink) | All sets | Format legality, card images |
-| [tcgcsv.com](https://tcgcsv.com) | All sets | TCGPlayer market prices (daily mirror) |
+| [tcgcsv.com](https://tcgcsv.com) | All sets | TCGplayer products and market prices (daily mirror) |
 
 Card data is fetched live and cached locally for 24 hours at `~/.cache/lorcana-mcp/`. If LorcanaJSON is unreachable, the server falls back to a **bundled card snapshot** (`lorcana_mcp/data/allcards_fallback.json.gz`, refreshed each release). An earlier download, even an expired one, is used before that snapshot, and the live data is tried again every few minutes. Manage the cache with the CLI:
 
@@ -401,8 +401,8 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 
 1. **Always pass absolute paths** for `csv_path` / `input_path` / `collection_csv`. Relative paths resolve against the server process's cwd, not the user's — this fails silently or points at the wrong file. If you don't have an absolute path, ask the user or find the file first.
 2. **Default to `resolve_card` over `lookup_card`** unless the user gave you a name you're confident is exact and correctly spelled. When in doubt, `resolve_card` is strictly more forgiving and costs nothing extra.
-3. **Never hand-roll price lookups.** `find_song_synergies`, `what_am_i_missing`, and `build_deck` already call tcgcsv.com internally with 24h caching and cheapest-printing logic. Don't `curl` TCGPlayer or scrape prices yourself.
-4. **Gameplay is identical across printings** (base, Enchanted, Epic, promo — same name, cost, stats, abilities). Every price-aware tool already picks the cheapest printing automatically; don't second-guess a suspiciously low result, and don't treat rarity as a gameplay signal. Use `list_printings` when the user needs the per-printing breakdown (which one is legal in a format, which is cheapest, whether it got an Enchanted).
+3. **Never hand-roll price lookups.** `list_printings`, `what_am_i_missing`, and `build_deck` already look up TCGplayer prices (via tcgcsv.com, cached 24h) and find the cheapest printing. Don't `curl` TCGPlayer or scrape prices yourself.
+4. **Gameplay is identical across printings** (base, Enchanted, Epic, promo — same name, cost, stats, abilities). Prices are not: each belongs to one set, number and finish. Every price-aware tool already picks the cheapest printing and names it; don't second-guess a suspiciously low result, and don't treat rarity as a gameplay signal. Use `list_printings` when the user needs the per-printing breakdown (which one is legal in a format, which is cheapest, whether it got an Enchanted).
 5. **If a user says data looks wrong or stale**, suggest `lorcana-mcp cache clear` before assuming a tool is broken — card and price data is cached 24h.
 6. **Ambiguous tool output is a feature, not an error.** `resolve_card` and `find_song_synergies` can return a ranked "did you mean" list instead of a single answer — present it to the user rather than guessing which one they meant.
 7. **`build_deck` is a curve/keyword-value heuristic, not a synergy engine.** It doesn't detect multi-card combos (Merlin/Mim bounce, Steelsong, etc.) — don't present its output as a finished, tournament-tuned decklist. Treat it as a strong starting point to review and adjust, not a final answer.
@@ -416,7 +416,7 @@ If you're an AI agent (Claude or otherwise) with this MCP server connected, read
 ### If you're modifying this codebase
 
 - Run `pytest` before and after any change — 355 tests, all network-free (external calls are mocked; `tests/conftest.py` also disables the PyPI update check).
-- Code layout: pure/testable logic lives in `api.py` (card data + fuzzy matching + pricing), `deck.py` (deck list parsing/analysis), `deckbuilder.py` (Constructed deck synthesis), `sealed.py` (Sealed pool resolution + 40-card builds), `enricher.py` (CSV pipeline), `meta.py` + `tournaments.py` (bundled metagame/tournament snapshot), and `update_check.py` (PyPI version check). `server.py` only wraps those as MCP tools and formats output — keep it that way rather than putting logic directly in tool functions. `lorcana_mcp/data/allcards_fallback.json.gz` is the offline card-data fallback (refresh with `scripts/update_fallback_snapshot.py`).
+- Code layout: pure/testable logic lives in `api.py` (card data + fuzzy matching), `pricing.py` (TCGplayer price of every exact printing), `cache.py` (disk + in-memory download cache), `deck.py` (deck list parsing/analysis), `deckbuilder.py` (Constructed deck synthesis), `sealed.py` (Sealed pool resolution + 40-card builds), `enricher.py` (CSV pipeline), `meta.py` + `tournaments.py` (bundled metagame/tournament snapshot), and `update_check.py` (PyPI version check). `server.py` only wraps those as MCP tools and formats output — keep it that way rather than putting logic directly in tool functions. `lorcana_mcp/data/allcards_fallback.json.gz` is the offline card-data fallback (refresh with `scripts/update_fallback_snapshot.py`).
 - A release bumps the version in **four files** (`pyproject.toml`, `server.json`, `packaging/mcpb/pyproject.toml` — both its `version` and the `lorcana-mcp==` pin — and `packaging/mcpb/manifest.json`), adds a `CHANGELOG.md` entry, and updates this README + `docs/INSTALL.md` if tool behavior changed. Check `git log` for the `chore: release X.Y.Z` pattern.
 - Publishing is a separate, explicit step (`python -m build`, `twine upload`, `mcp-publisher publish`) — never assume a version bump in `pyproject.toml` means it's live on PyPI or the registry. Check before telling a user a feature is "available."
 

@@ -7,10 +7,11 @@ from pathlib import Path
 from .api import (
     ENRICH_FIELDS, OUT_COLS, SETNAME_TO_LJCODE, PROMO_SETCODE,
     enrich_from_api, enrich_from_lj, pick_lj_card, load_all_data,
-    fetch_tcgcsv_prices, resolve_promo_dreamborn_row, is_quest_set, is_quest_only_row,
+    resolve_promo_dreamborn_row, is_quest_set, is_quest_only_row,
     fetch_lorcana_json, fetch_lorcana_sets,
 )
 from .names import name_key, strip_promo_suffix
+from .pricing import PricesUnavailable, fetch_price_table, product_price
 
 _BLANK = ("", "", "", "", "", "", "", "", "", "")
 
@@ -91,14 +92,14 @@ def enrich_csv(
     Enrich a raw TCGPlayer CSV export with LorcanaJSON card data
     (lorcana-api.com only for cards LorcanaJSON doesn't have).
 
-    If refresh_prices is True, each row's "TCG Market Price" is overwritten
-    with a live tcgcsv.com lookup keyed by that row's own TCGplayer Id (the
-    exact printing you own), instead of whatever the raw TCGPlayer export
-    happened to have at download time.
+    If refresh_prices is True, each row's "TCG Market Price" becomes today's
+    price of its own Product ID in its own Printing. A row keeps its old price
+    if TCGplayer has none for that finish or the card number doesn't match.
 
     Returns a dict with keys: enriched_path, dreamborn_path, total_rows,
     cache_hits, api_fetches, unmatched, fill_rates, prices_refreshed
-    (None if refresh_prices was False).
+    (None if refresh_prices was False), prices_unavailable (True if they
+    couldn't be downloaded).
     """
     inp = Path(input_path)
     out_dir = Path(output_dir) if output_dir else inp.parent
@@ -109,7 +110,12 @@ def enrich_csv(
     if cache_path:
         cache = load_csv_cache(cache_path)
 
-    price_by_pid: dict[int, float] = fetch_tcgcsv_prices() if refresh_prices else {}
+    price_table = None
+    if refresh_prices:
+        try:
+            price_table = fetch_price_table()
+        except PricesUnavailable:
+            pass
 
     with open(inp, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
@@ -155,17 +161,13 @@ def enrich_csv(
             "Inkable": inkable, "Keywords": keywords, "Abilities": abilities,
         })
 
-        if refresh_prices:
-            # "Product ID" is TCGPlayer's actual product/listing ID and is what
-            # LorcanaJSON's externalLinks.tcgPlayerId (and tcgcsv.com's
-            # productId) match against. "TCGplayer Id" is a different,
-            # secondary ID that doesn't correspond to tcgcsv.com's data.
-            try:
-                pid = int((row.get("Product ID") or "").strip())
-            except ValueError:
-                pid = None
-            if pid is not None and pid in price_by_pid:
-                out["TCG Market Price"] = str(price_by_pid[pid])
+        if price_table:
+            # "Product ID" is TCGplayer's product id. "TCGplayer Id" is a
+            # different, secondary id that no price feed uses.
+            price = product_price(price_table, row.get("Product ID") or "",
+                                  (row.get("Printing") or "").strip(), row["Number"])
+            if price is not None:
+                out["TCG Market Price"] = str(price)
                 prices_refreshed += 1
 
         out_rows.append(out)
@@ -199,6 +201,7 @@ def enrich_csv(
         "quest_only": dreamborn_rows["quest"],
         "fill_rates": fill,
         "prices_refreshed": prices_refreshed if refresh_prices else None,
+        "prices_unavailable": refresh_prices and price_table is None,
     }
 
 

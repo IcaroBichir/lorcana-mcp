@@ -12,11 +12,12 @@ from .api import (
     fetch_lorcana_json, fetch_lorcana_sets, filter_cards, filter_by_format,
     _card_colors, resolve_card as _resolve_card,
     singer_value, is_song, find_song_singers, is_quest_set, is_quest_only_row,
-    fetch_tcgcsv_prices, cheapest_price_for_card,
     fetch_format_coconut_cards, resolve_coconut_card,
     is_banned, banned_formats, card_full_name, BAN_LIST_DATE,
 )
 from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv, _num_int
+from .names import name_key
+from .pricing import SOURCE as PRICE_SOURCE, load_price_book
 from .deck import analyze_deck as _analyze_deck, what_am_i_missing as _what_am_i_missing
 from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
@@ -59,9 +60,8 @@ _PROMO_SUFFIX_RE = re.compile(r"\s*\([^)]*\)\s*$")
 def _load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, float]]:
     """Product Name (promo suffix stripped, lowercased) -> (owned qty, cheapest known price).
 
-    The price side lets callers reuse the enriched CSV's own TCG Market Price
-    column instead of hitting an external pricing API for cards already owned
-    — only cards owned at zero copies actually need a live lookup.
+    The price is the enriched CSV's own TCG Market Price, a fallback for when
+    live prices (see _price_missing_entries) are unavailable.
     """
     counts: dict[str, int] = {}
     prices: dict[str, float] = {}
@@ -101,57 +101,76 @@ def _load_owned_counts(csv_path: str) -> dict[str, int]:
 
 
 def _price_missing_entries(entries: list[dict], owned_prices: dict[str, float]) -> dict:
-    """Price each {"name","needed","owned","missing"} entry: prefer the
-    collection CSV's own cheapest known price, else a live tcgcsv.com lookup
-    (only fetched if at least one entry needs it — and only fetched once).
+    """Price each {"name","needed","owned","missing"} entry at its cheapest
+    printing on TCGplayer today. The collection file's own price is only used
+    for a card with no live price.
 
-    Order-preserving: `entries` in the result carries `unit_price`/
-    `line_cost` (None if unpriced) in the same order as the input, so
-    callers can print one line per entry the way what_am_i_missing does.
-    `priced`/`unpriced` are convenience subsets for summary counts.
+    Order-preserving: `entries` in the result adds `unit_price`, `line_cost`
+    (None if unpriced) and `price_source` (the exact printing, or a note that
+    it's a saved price). `priced`/`unpriced` are subsets for summary counts.
     """
-    needs_live_price = any(e["name"].lower() not in owned_prices for e in entries)
-    lj_cards, price_by_pid, live_price_failed = [], {}, False
-    if needs_live_price:
-        try:
-            lj_cards = fetch_lorcana_json()
-            price_by_pid = fetch_tcgcsv_prices()
-        except Exception:
-            live_price_failed = True
+    book = None
+    try:
+        book = load_price_book(fetch_lorcana_json())
+    except Exception:
+        pass
+    saved_prices = {name_key(name): price for name, price in owned_prices.items()}
 
     priced_entries: list[dict] = []
-    total_cost = 0.0
-    used_local_price = False
-    used_live_price = False
-
     for e in entries:
-        local_price = owned_prices.get(e["name"].lower())
-        if local_price is not None:
-            price = local_price
-            used_local_price = True
-        elif not live_price_failed:
-            price = cheapest_price_for_card(e["name"], lj_cards, price_by_pid)
-            if price is not None:
-                used_live_price = True
+        printing = book.cheapest(e["name"]) if book else None
+        saved = saved_prices.get(name_key(e["name"]))
+        if printing:
+            price, source = printing.price, printing.label
+        elif saved is not None:
+            price, source = saved, _SAVED_PRICE
         else:
-            price = None
+            price, source = None, ""
+        priced_entries.append({
+            **e, "unit_price": price, "price_source": source,
+            "line_cost": None if price is None else price * e["missing"],
+        })
 
-        if price is not None:
-            line_cost = price * e["missing"]
-            total_cost += line_cost
-            priced_entries.append({**e, "unit_price": price, "line_cost": line_cost})
-        else:
-            priced_entries.append({**e, "unit_price": None, "line_cost": None})
-
+    priced = [e for e in priced_entries if e["unit_price"] is not None]
     return {
         "entries": priced_entries,
-        "priced": [e for e in priced_entries if e["unit_price"] is not None],
+        "priced": priced,
         "unpriced": [e for e in priced_entries if e["unit_price"] is None],
-        "total_cost": total_cost,
-        "used_local_price": used_local_price,
-        "used_live_price": used_live_price,
-        "live_price_failed": live_price_failed,
+        "total_cost": sum(e["line_cost"] for e in priced),
+        "live_price_failed": book is None,
+        "failed_sets": book.failed_sets if book else [],
     }
+
+
+_SAVED_PRICE = "saved price from your collection file, not live"
+
+
+def _price_text(entry: dict) -> str:
+    """"$1.14: 3 × $0.38, Winterspell #140, Normal" for one priced entry."""
+    if entry["unit_price"] is None:
+        return "price unknown"
+    return (f"${entry['line_cost']:.2f}: {entry['missing']} × ${entry['unit_price']:.2f}, "
+            f"{entry['price_source']}")
+
+
+def _price_notes(priced: dict) -> list[str]:
+    """Where the prices of a _price_missing_entries result come from, and what's missing."""
+    notes = []
+    if any(e["price_source"] != _SAVED_PRICE for e in priced["priced"]):
+        notes.append(f"_{PRICE_SOURCE}, cheapest printing of each card — "
+                     "a daily snapshot, not a quote._")
+    if priced["live_price_failed"]:
+        notes.append("_Could not fetch live TCGplayer prices"
+                     + (" — saved prices from your collection file are used instead and may be old._"
+                        if priced["priced"] else " — cost estimate unavailable._"))
+    if priced["failed_sets"]:
+        notes.append(_failed_sets_note(priced["failed_sets"]))
+    return notes
+
+
+def _failed_sets_note(sets: list[str]) -> str:
+    return (f"_Prices for these sets could not be downloaded, so a cheaper printing "
+            f"may exist: {', '.join(sets)}. Try again in a few minutes._")
 
 
 @mcp.tool()
@@ -205,11 +224,12 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
         input_path: Absolute path to the raw TCGPlayer CSV export.
         cache_path: Optional path to a previous enriched CSV whose card data is
                     copied instead of looked up again.
-        refresh_prices: If True, overwrite each row's TCG Market Price with a
-                        live tcgcsv.com lookup for that exact printing, instead
-                        of leaving whatever the raw TCGPlayer export had at
-                        download time. Use this to bring an old enriched CSV's
-                        prices current without re-exporting from TCGPlayer.
+        refresh_prices: If True, set each row's TCG Market Price to today's
+                        TCGplayer market price (via tcgcsv.com) of that exact
+                        printing: its own Product ID, card number and finish
+                        (Normal, Holofoil, Cold Foil). A row whose finish has
+                        no price keeps its old one and isn't counted as
+                        refreshed.
     """
     try:
         result = _enrich_csv(input_path, cache_path=cache_path or None, refresh_prices=refresh_prices)
@@ -267,7 +287,11 @@ def enrich_csv(input_path: str, cache_path: str = "", refresh_prices: bool = Fal
 
     prices_line = ""
     if result["prices_refreshed"] is not None:
-        prices_line = f"  Prices refreshed: {result['prices_refreshed']}/{result['total_rows']}\n"
+        kept = result["total_rows"] - result["prices_refreshed"]
+        reason = ("TCGplayer prices could not be downloaded" if result["prices_unavailable"]
+                  else "no TCGplayer price for that exact printing")
+        prices_line = f"  Prices refreshed: {result['prices_refreshed']}/{result['total_rows']}" + (
+            f" ({kept} kept the old price: {reason})\n" if kept else "\n")
 
     return (
         f"Enrichment complete.\n\n"
@@ -536,8 +560,8 @@ def list_printings(name: str, fmt: str = "") -> str:
     """
     List every printed version of a Lorcana card — or every card sharing a
     character name — side by side: each one's set, card number(s), cost,
-    stats, rarity, per-format legality, and the cheapest market price to
-    acquire it.
+    stats, rarity, per-format legality, and its cheapest printing on
+    TCGplayer (price, set, number and finish).
 
     Reach for this whenever the answer depends on *which* printing:
     "is any Milo Thatch legal in Core?", "which Elsa is cheapest?", "did this
@@ -554,9 +578,9 @@ def list_printings(name: str, fmt: str = "") -> str:
 
     `fmt` (optional): one of core, infinity, core_ja, core_zh, poorcana,
     coconut. When given, adds a legality column for just that format and lists
-    legal cards first. Legality/images come from duels.ink and prices from
-    tcgcsv.com (a daily TCGPlayer mirror); both are fetched live, cached 24h,
-    and shown as "?" / omitted (never errored) when unavailable.
+    legal cards first. Legality/images come from duels.ink. Prices are
+    TCGplayer market prices (via tcgcsv.com, a daily mirror), each for one
+    exact printing. Both are fetched live, cached 24h, and shown as "?" / omitted (never errored) when unavailable.
 
     Args:
         name: A card's full name, or a bare character name.
@@ -605,11 +629,10 @@ def list_printings(name: str, fmt: str = "") -> str:
     except Exception:
         duels_lookup = {}
 
-    price_by_pid: dict = {}
     try:
-        price_by_pid = fetch_tcgcsv_prices()
+        price_book = load_price_book(lj_cards)
     except Exception:
-        pass
+        price_book = None
 
     # group the matched entries by fullName (base + Enchanted/Epic share it)
     groups: dict[str, list[dict]] = {}
@@ -639,8 +662,8 @@ def list_printings(name: str, fmt: str = "") -> str:
         if fmt:
             fmt_ok = "✓" if lj_card_format_legal(base, fmt, duels_lookup) else "✗"
 
-        price = cheapest_price_for_card(full_name, lj_cards, price_by_pid)
-        price_str = f"${price:.2f}" if price is not None else "—"
+        cheapest = price_book.cheapest(full_name) if price_book else None
+        price_str = f"${cheapest.price:.2f} ({cheapest.label})" if cheapest else "—"
 
         rows.append({
             "full_name": full_name, "set": set_display, "set_code": set_code,
@@ -682,10 +705,17 @@ def list_printings(name: str, fmt: str = "") -> str:
     if not duels_lookup:
         notes.append("_Legality unavailable (duels.ink fetch failed) — shown as \"?\"._")
     if not any_price:
-        notes.append("_No TCGPlayer price data (tcgcsv.com fetch failed or no match)._")
+        notes.append("_No TCGplayer price data (tcgcsv.com fetch failed or no match)._")
     else:
-        notes.append("_Prices are a live daily snapshot from tcgcsv.com — cheapest market "
-                     "price across all printings; treat as an estimate, not a quote._")
+        notes.append(f"_{PRICE_SOURCE} of the cheapest printing, named next to it. "
+                     "No other printing or finish is cheaper — a daily snapshot, not a quote._")
+    if price_book:
+        unmatched = [u for full_name in groups for u in price_book.unmatched(full_name)]
+        if unmatched:
+            notes.append("_Not priced, because the exact promo printing couldn't be confirmed: "
+                         + "; ".join(unmatched) + "._")
+        if price_book.failed_sets:
+            notes.append(_failed_sets_note(price_book.failed_sets))
     if notes:
         out += ["", *notes]
 
@@ -1303,13 +1333,12 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
     `resolve_card`); a name that doesn't resolve is dropped from the "Already
     have"/"Missing" tallies and listed separately under an "unresolved" section
     instead of being silently skipped — check that section if the totals look
-    short. For every card you're short on, price comes first from the CSV's
-    own TCG Market Price if you already own at least one printing (no network
-    needed); only cards you own zero copies of fall back to a live TCGPlayer
-    lookup via tcgcsv.com for the cheapest printing across all sets/rarities
-    (gameplay is identical regardless of rarity or art). That fallback fetch
-    only fires if at least one card actually needs it, and its price data is
-    cached 24h — the reported total is always a snapshot, not a quote.
+    short. Every card you're short on is priced at its cheapest printing on
+    TCGplayer today, whichever printing you own, and the line names that
+    printing (set, number, finish) — gameplay is identical regardless of
+    rarity or art. Prices come via tcgcsv.com, a daily mirror cached 24h, so
+    the total is a snapshot, not a quote. If a live price isn't available, the
+    price saved in the collection CSV is used instead and marked as such.
 
     Usage guidelines: use this once you have a specific decklist in hand
     (hand-written, or `build_deck`'s output) and want to know what to buy or
@@ -1349,10 +1378,9 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
 
         priced = _price_missing_entries(short, owned_prices)
         for e in priced["entries"]:
-            cost_str = f"${e['line_cost']:.2f}" if e["unit_price"] is not None else "price unknown"
             lines.append(
                 f"- {e['name']} — need {e['needed']}, own {e['owned']}, "
-                f"missing {e['missing']} ({cost_str})"
+                f"missing {e['missing']} ({_price_text(e)})"
             )
         lines.append("")
 
@@ -1360,17 +1388,7 @@ def what_am_i_missing(deck_list: str, collection_csv: str) -> str:
         if priced_count:
             note = "" if priced_count == len(short) else f" ({len(short) - priced_count} card(s) had no price data)"
             lines.append(f"**Estimated cost to complete: ${priced['total_cost']:.2f}**{note}")
-            if priced["used_local_price"] and priced["used_live_price"]:
-                lines.append(
-                    "_Prices from your collection where you already own a printing; "
-                    "live TCGPlayer snapshot (tcgcsv.com) for the rest — treat as an estimate, not a quote._"
-                )
-            elif priced["used_live_price"]:
-                lines.append("_Live TCGPlayer snapshot via tcgcsv.com — treat as an estimate, not a quote._")
-            else:
-                lines.append("_Prices from your own collection CSV._")
-        elif priced["live_price_failed"]:
-            lines.append("_Could not fetch live TCGPlayer prices — cost estimate unavailable._")
+        lines.extend(_price_notes(priced))
         lines.append("")
 
     if result["unresolved"]:
@@ -1880,10 +1898,9 @@ def build_deck(
                 priced = _price_missing_entries(short, owned_prices)
                 lines.append(f"\n**Missing or short ({len(short)}):**")
                 for e in priced["entries"]:
-                    cost_str = f"${e['line_cost']:.2f}" if e["unit_price"] is not None else "price unknown"
                     lines.append(
                         f"- {e['name']} — need {e['needed']}, own {e['owned']}, "
-                        f"missing {e['missing']} ({cost_str})"
+                        f"missing {e['missing']} ({_price_text(e)})"
                     )
                 priced_count = len(priced["priced"])
                 if priced_count:
@@ -1891,20 +1908,7 @@ def build_deck(
                         f" ({len(short) - priced_count} card(s) had no price data)"
                     )
                     lines.append(f"\n**Estimated cost to complete: ${priced['total_cost']:.2f}**{note}")
-                    if priced["used_local_price"] and priced["used_live_price"]:
-                        lines.append(
-                            "_Prices from your collection where you already own a printing; "
-                            "live TCGPlayer snapshot (tcgcsv.com) for the rest — "
-                            "treat as an estimate, not a quote._"
-                        )
-                    elif priced["used_live_price"]:
-                        lines.append(
-                            "_Live TCGPlayer snapshot via tcgcsv.com — treat as an estimate, not a quote._"
-                        )
-                    else:
-                        lines.append("_Prices from your own collection CSV._")
-                elif priced["live_price_failed"]:
-                    lines.append("_Could not fetch live TCGPlayer prices — cost estimate unavailable._")
+                lines.extend(_price_notes(priced))
             else:
                 lines.append("You already own every card in this deck.")
             lines.append("")
@@ -1928,16 +1932,12 @@ def build_deck(
         if priced["priced"]:
             note = "" if not priced["unpriced"] else f" ({len(priced['unpriced'])} card(s) had no price data)"
             lines.append(f"**Estimated total: ${priced['total_cost']:.2f}**{note}")
-            lines.append(
-                "_Live TCGPlayer snapshot via tcgcsv.com, cheapest printing per card — "
-                "treat as an estimate, not a quote._"
-            )
+            lines += ["", *(f"- {e['name']} ({_price_text(e)})" for e in priced["priced"]), ""]
             if priced["unpriced"]:
-                lines.append("\nNo price data: " + ", ".join(e["name"] for e in priced["unpriced"]))
-        elif priced["live_price_failed"]:
-            lines.append("_Could not fetch live TCGPlayer prices — cost estimate unavailable._")
-        else:
+                lines.append("No price data: " + ", ".join(e["name"] for e in priced["unpriced"]))
+        elif not priced["live_price_failed"]:
             lines.append("_No price data available for any card in this deck._")
+        lines.extend(_price_notes(priced))
         lines.append("")
 
     lines.append("---")

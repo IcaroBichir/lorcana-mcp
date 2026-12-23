@@ -9,6 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
+from lorcana_mcp.pricing import PriceBook, PricesUnavailable
+
+from .price_helpers import flat_price_book, price_table, product
+
 
 # ── tool registration ──────────────────────────────────────────────────────────
 
@@ -101,12 +105,20 @@ _LP_CARDS = [
 ]
 
 
+def _lp_price_book(prices):
+    by_pid = {c["externalLinks"]["tcgPlayerId"]: c for c in _LP_CARDS}
+    return PriceBook(_LP_CARDS, price_table({
+        pid: product(by_pid[pid]["fullName"], {"Cold Foil": price}, number=f"{by_pid[pid]['number']}/204",
+                     set_name=f"Set {by_pid[pid]['setCode']}")
+        for pid, price in prices.items()}))
+
+
 def _patch_lp(**extra):
     from unittest.mock import patch
     patchers = [
         patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_LP_CARDS),
         patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]),
-        patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value=extra.get("prices", {})),
+        patch("lorcana_mcp.server.load_price_book", return_value=_lp_price_book(extra.get("prices", {}))),
     ]
     if "legal_fn" in extra:
         patchers.append(patch("lorcana_mcp.server.lj_card_format_legal", side_effect=extra["legal_fn"]))
@@ -149,9 +161,10 @@ def test_list_printings_fmt_column_and_ordering():
 
 
 def test_list_printings_prices_shown():
-    out = _run_lp("Milo Thatch", prices={111: 4.03, 113: 0.5})
-    assert "$4.03" in out
-    assert "$0.50" in out
+    out = _run_lp("Milo Thatch", prices={111: 4.03, 112: 80.0, 113: 0.5})
+    assert "$4.03 (Set 12 #82, Cold Foil)" in out
+    assert "$0.50 (Set 3 #80, Cold Foil)" in out
+    assert "$80.00" not in out
 
 
 def test_list_printings_unknown_fmt_rejected():
@@ -480,8 +493,7 @@ class TestWhatAmIMissing:
         path = csv_file([])  # own nothing
         with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
-             patch("lorcana_mcp.server.cheapest_price_for_card", return_value=2.5):
+             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book(["Goofy - Musketeer"], 2.5)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "Missing or short" in result
         assert "missing 4" in result
@@ -493,11 +505,10 @@ class TestWhatAmIMissing:
         path = csv_file([])
         with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
-             patch("lorcana_mcp.server.cheapest_price_for_card", return_value=None):
+             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([], 0)):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
         assert "price unknown" in result
-        assert "Could not fetch live TCGPlayer prices" not in result
+        assert "Could not fetch live TCGplayer prices" not in result
 
     def test_price_fetch_failure_does_not_crash(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
@@ -505,7 +516,7 @@ class TestWhatAmIMissing:
         with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
              patch("lorcana_mcp.server.fetch_lorcana_json", side_effect=RuntimeError("network down")):
             result = what_am_i_missing("4x Goofy - Musketeer", path)
-        assert "Could not fetch live TCGPlayer prices" in result
+        assert "Could not fetch live TCGplayer prices" in result
 
     def test_unresolved_card_listed_separately(self, csv_file):
         from lorcana_mcp.server import what_am_i_missing
@@ -515,48 +526,46 @@ class TestWhatAmIMissing:
         assert "Unrecognized card names" in result
         assert "2x Totally Fake Card" in result
 
-    def test_short_card_uses_local_csv_price_no_network_call(self, csv_file):
+    def _run(self, path, deck, **price_book):
         from lorcana_mcp.server import what_am_i_missing
-        path = csv_file([
-            {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "2.50"},
-        ])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
-             patch("lorcana_mcp.server.fetch_lorcana_json") as mock_lj, \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices") as mock_prices:
-            result = what_am_i_missing("4x Goofy - Musketeer", path)
-        mock_lj.assert_not_called()
-        mock_prices.assert_not_called()
-        assert "missing 3" in result
-        assert "$7.50" in result  # 3 missing * $2.50
-        assert "Prices from your own collection CSV." in result
+        with patch("lorcana_mcp.deck.search_card", side_effect=lambda name, set_name="": _wam_card(name)), \
+             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
+             patch("lorcana_mcp.server.load_price_book", **price_book):
+            return what_am_i_missing(deck, path)
 
-    def test_local_price_is_cheapest_across_owned_printings(self, csv_file):
-        from lorcana_mcp.server import what_am_i_missing
+    def test_live_cheapest_printing_beats_the_owned_printings_price(self, csv_file):
+        # Owning an Enchanted copy must not price the missing ones as Enchanted.
+        path = csv_file([
+            {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "58.73"},
+        ])
+        result = self._run(path, "4x Goofy - Musketeer",
+                           return_value=flat_price_book(["Goofy - Musketeer"], 0.37))
+        assert "missing 3 ($1.11: 3 × $0.37, Winterspell #1, Normal)" in result
+        assert "TCGplayer market price (via tcgcsv.com)" in result
+
+    def test_saved_csv_price_used_and_marked_when_live_prices_are_down(self, csv_file):
         path = csv_file([
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "5.00"},
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "1.25"},
         ])
-        with patch("lorcana_mcp.deck.search_card", return_value=_wam_card("Goofy - Musketeer")), \
-             patch("lorcana_mcp.server.fetch_lorcana_json") as mock_lj:
-            result = what_am_i_missing("4x Goofy - Musketeer", path)
-        mock_lj.assert_not_called()
-        assert "$2.50" in result  # 2 missing * $1.25
+        result = self._run(path, "4x Goofy - Musketeer", side_effect=PricesUnavailable("down"))
+        assert "$2.50: 2 × $1.25, saved price from your collection file, not live" in result
+        assert "Could not fetch live TCGplayer prices" in result
+        assert "TCGplayer market price (via" not in result
 
-    def test_mixed_local_and_live_pricing_notes_both_sources(self, csv_file):
-        from lorcana_mcp.server import what_am_i_missing
+    def test_card_without_live_price_falls_back_alone(self, csv_file):
         path = csv_file([
             {"Product Name": "Goofy - Musketeer", "Add to Quantity": "1", "TCG Market Price": "2.50"},
         ])
+        result = self._run(path, "4x Goofy - Musketeer\n2x Elsa - Spirit of Winter",
+                           return_value=flat_price_book(["Elsa - Spirit of Winter"], 1.0))
+        assert "3 × $2.50, saved price" in result
+        assert "2 × $1.00, Winterspell #1, Normal" in result
 
-        def fake_search(name, set_name=""):
-            return _wam_card(name)
-
-        with patch("lorcana_mcp.deck.search_card", side_effect=fake_search), \
-             patch("lorcana_mcp.server.fetch_lorcana_json", return_value=[]), \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
-             patch("lorcana_mcp.server.cheapest_price_for_card", return_value=1.0):
-            result = what_am_i_missing("4x Goofy - Musketeer\n2x Elsa - Spirit of Winter", path)
-        assert "live TCGPlayer snapshot" in result and "your collection where" in result
+    def test_sets_without_prices_are_named(self, csv_file):
+        book = PriceBook([], price_table({}, failed_sets=["Fabled"]))
+        result = self._run(csv_file([]), "1x Goofy - Musketeer", return_value=book)
+        assert "could not be downloaded" in result and "Fabled" in result
 
 
 # ── enrich_csv — missing file ──────────────────────────────────────────────────
@@ -670,8 +679,7 @@ class TestBuildDeckIdealMode:
         with patch("lorcana_mcp.deck.search_card", side_effect=fake_search), \
              patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
-             patch("lorcana_mcp.server.cheapest_price_for_card", return_value=1.5):
+             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 1.5)):
             result = build_deck("Amber", mode="ideal", format="core", collection_csv=path)
         assert "Ownership & cost to complete" in result
         assert "Missing or short" in result
@@ -716,12 +724,12 @@ class TestBuildDeckMarketMode:
         path = csv_file([{"Product Name": "Amber Character 1-0", "Add to Quantity": "4"}])
         with patch("lorcana_mcp.server.fetch_lorcana_json", return_value=cards), \
              patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels), \
-             patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value={}), \
-             patch("lorcana_mcp.server.cheapest_price_for_card", return_value=2.0):
+             patch("lorcana_mcp.server.load_price_book", return_value=flat_price_book([c["fullName"] for c in cards], 2.0)):
             result = build_deck("Amber", mode="market", format="core", collection_csv=path)
         assert "Full deck cost" in result
         assert "collection_csv was ignored" in result
         assert "Estimated total: $120.00" in result  # 60 cards * $2.00
+        assert "4 × $2.00, Winterspell #1, Normal" in result
 
 
 class TestBuildDeckRotationSafe:

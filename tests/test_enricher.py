@@ -8,7 +8,10 @@ from unittest.mock import patch
 import pytest
 
 from lorcana_mcp.enricher import _num_str, _num_int, _build_dreamborn_rows
+from lorcana_mcp.pricing import PricesUnavailable
 from lorcana_mcp.server import _filter_poorcana
+
+from .price_helpers import price_table, product
 
 
 # ── number parsing ─────────────────────────────────────────────────────────────
@@ -243,14 +246,44 @@ def _api_card():
     }
 
 
+def _prices(by_pid, finish="Normal", number="4/204"):
+    return patch("lorcana_mcp.enricher.fetch_price_table", return_value=price_table({
+        pid: product("Goofy - Musketeer", {finish: price}, number=number)
+        for pid, price in by_pid.items()}))
+
+
 class TestEnrichCsvRefreshPrices:
+    @pytest.mark.parametrize("table", [
+        dict(finish="Cold Foil"),    # the row is Normal, only the foil has a price
+        dict(number="5/204"),        # the product has another card number
+    ])
+    def test_another_printings_price_is_never_used(self, tmp_path, table):
+        from lorcana_mcp.enricher import enrich_csv
+        raw = _write_raw_csv(tmp_path, product_id="692010", market_price="3.00")
+        with patch("lorcana_mcp.enricher.load_all_data", return_value=({}, {}, [])), \
+             _prices({692010: 9.99}, **table):
+            result = enrich_csv(str(raw), refresh_prices=True)
+        assert result["prices_refreshed"] == 0
+        with open(result["enriched_path"]) as f:
+            assert next(csv.DictReader(f))["TCG Market Price"] == "3.00"
+
+    def test_price_outage_keeps_old_prices_and_still_enriches(self, tmp_path):
+        from lorcana_mcp.server import enrich_csv
+        raw = _write_raw_csv(tmp_path)
+        with patch("lorcana_mcp.enricher.load_all_data",
+                   return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
+             patch("lorcana_mcp.enricher.fetch_price_table", side_effect=PricesUnavailable("down")):
+            out = enrich_csv(str(raw), refresh_prices=True)
+        assert "Enrichment complete" in out
+        assert "0/1 (1 kept the old price: TCGplayer prices could not be downloaded)" in out
+
     def test_refresh_prices_overwrites_market_price(self, tmp_path):
         from lorcana_mcp.enricher import enrich_csv
         raw = _write_raw_csv(tmp_path, product_id="692010", market_price="3.00")
 
         with patch("lorcana_mcp.enricher.load_all_data",
                    return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
-             patch("lorcana_mcp.enricher.fetch_tcgcsv_prices", return_value={692010: 9.99}):
+             _prices({692010: 9.99}):
             result = enrich_csv(str(raw), refresh_prices=True)
 
         assert result["prices_refreshed"] == 1
@@ -264,7 +297,7 @@ class TestEnrichCsvRefreshPrices:
 
         with patch("lorcana_mcp.enricher.load_all_data",
                    return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
-             patch("lorcana_mcp.enricher.fetch_tcgcsv_prices") as mock_prices:
+             patch("lorcana_mcp.enricher.fetch_price_table") as mock_prices:
             result = enrich_csv(str(raw), refresh_prices=False)
 
         mock_prices.assert_not_called()
@@ -279,7 +312,7 @@ class TestEnrichCsvRefreshPrices:
 
         with patch("lorcana_mcp.enricher.load_all_data",
                    return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
-             patch("lorcana_mcp.enricher.fetch_tcgcsv_prices", return_value={99999: 1.0}):
+             _prices({99999: 1.0}):
             result = enrich_csv(str(raw), refresh_prices=True)
 
         assert result["prices_refreshed"] == 0
@@ -293,7 +326,7 @@ class TestEnrichCsvRefreshPrices:
 
         with patch("lorcana_mcp.enricher.load_all_data",
                    return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
-             patch("lorcana_mcp.enricher.fetch_tcgcsv_prices", return_value={692010: 9.99}):
+             _prices({692010: 9.99}):
             result = enrich_csv(str(raw), refresh_prices=True)
 
         assert result["prices_refreshed"] == 0
@@ -308,7 +341,7 @@ class TestEnrichCsvRefreshPrices:
 
         with patch("lorcana_mcp.enricher.load_all_data",
                    return_value=({("The First Chapter", 4): _api_card()}, {}, [])), \
-             patch("lorcana_mcp.enricher.fetch_tcgcsv_prices", return_value={9272345: 9.99}):
+             _prices({9272345: 9.99}):
             result = enrich_csv(str(raw), refresh_prices=True)
 
         assert result["prices_refreshed"] == 0
