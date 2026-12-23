@@ -6,10 +6,29 @@ depends on server.py, so feature modules can import it directly.
 from __future__ import annotations
 
 import csv
+import re
 
 from .api import card_key, fetch_lorcana_json, is_quest_only_row
 from .names import strip_promo_suffix
 from .pricing import SOURCE as PRICE_SOURCE, Printing, load_price_book, outage_notes, saved_printing
+
+
+_THOUSANDS_RE = re.compile(r"\d{1,3}(,\d{3})+(\.0+)?")
+
+
+def read_quantity(row: dict) -> int | None:
+    """Copies in one collection row (Add to Quantity): 0 if blank, None if it
+    isn't a whole number."""
+    text = (row.get("Add to Quantity") or "").strip()
+    if not text:
+        return 0
+    if _THOUSANDS_RE.fullmatch(text):
+        text = text.replace(",", "")
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return int(number) if number >= 0 and number.is_integer() else None
 
 
 def load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Printing]]:
@@ -34,10 +53,7 @@ def load_collection_csv(csv_path: str) -> tuple[dict[str, int], dict[str, Printi
                 continue
             key = card_key(name)
 
-            try:
-                qty = int(float(row.get("Add to Quantity", "0") or "0"))
-            except ValueError:
-                qty = 0
+            qty = read_quantity(row) or 0
             if qty > 0:
                 counts[key] = counts.get(key, 0) + qty
 

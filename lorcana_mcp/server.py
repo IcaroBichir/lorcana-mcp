@@ -18,6 +18,7 @@ from .api import (
 )
 from .collection import (
     load_collection_csv, load_owned_counts, missing_price_notes, price_missing_entries, price_text,
+    read_quantity,
 )
 from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .pricing import (
@@ -1027,10 +1028,7 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
             continue
 
         if fmt in formats and not is_banned(name, fmt):
-            try:
-                qty = int(float(row.get("Add to Quantity", "0") or "0"))
-            except ValueError:
-                qty = 0
+            qty = read_quantity(row) or 0
             legal_rows.append((row, qty))
 
     if not legal_rows:
@@ -1082,10 +1080,7 @@ def _filter_poorcana(rows: list[dict]) -> str:
         rarity = row.get("Rarity", "").strip()
         if rarity not in legal_rarities:
             continue
-        try:
-            qty = int(float(row.get("Add to Quantity", "0") or "0"))
-        except ValueError:
-            qty = 0
+        qty = read_quantity(row) or 0
         legal_rows.append((row, qty))
 
     if not legal_rows:

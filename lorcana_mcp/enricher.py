@@ -11,6 +11,7 @@ from .api import (
     resolve_promo_dreamborn_row, is_quest_set, is_quest_only_row,
     fetch_lorcana_json, fetch_lorcana_sets, card_index, card_key, is_quest_only_card,
 )
+from .collection import read_quantity
 from .pricing import PricesUnavailable, fetch_price_table, product_price
 
 _BLANK = ("", "", "", "", "", "", "", "", "", "")
@@ -302,12 +303,7 @@ def _build_dreamborn_rows(enriched_rows: list[dict], lj_cards: list | None = Non
         num_str = row.get("Number", "").strip().split("/")[0].strip()
         printing = row.get("Printing", "").strip()
         name = row.get("Product Name", "").strip()
-        count_str = row.get("Add to Quantity", "").strip()
-
-        try:
-            count = int(float(count_str)) if count_str else 0
-        except ValueError:
-            count = 0
+        count = read_quantity(row) or 0
 
         if is_quest_set(set_name):
             if count <= 0:

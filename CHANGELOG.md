@@ -27,6 +27,7 @@
 - `enrich_csv` reads card data from LorcanaJSON for every set, which fixes the wrong Inkable values in Whispers in the Well, Winterspell and Azurite Sea.
 - It retries blank rows from `cache_path`, fills promos with a "(…)" note, and lists every row left out of the dreamborn file.
 - `audit_csv` reports blank fields and cards it has no data for.
+- Quantities such as "1,000" are read correctly in every tool, and an unreadable one no longer stops the whole file.
 - Collection files that haven't been enriched keep their tournament-legal Illumineer's Quest reprints when counting what you own.
 - Songs are "Action - Song" and dual ink is "Amber-Steel" in every set.
 - **Donald Duck - Taxi Driver** promo now goes into the dreamborn file as set 14, card `1/P4` (confirmed on its dreamborn.ink card page).
