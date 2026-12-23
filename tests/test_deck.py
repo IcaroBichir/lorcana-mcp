@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from lorcana_mcp.api import build_duels_lookup
-from lorcana_mcp.deck import parse_deck_list, parse_deck_sections, analyze_deck, combine_deck_lines, what_am_i_missing
+from lorcana_mcp.deck import read_deck_file, parse_deck_list, parse_deck_sections, analyze_deck, combine_deck_lines, what_am_i_missing
 
 
 # ── parse_deck_list ─────────────────────────────────────────────────────────────
@@ -323,3 +323,52 @@ class TestWhatAmIMissing:
         result = what_am_i_missing("", {})
         assert result == {"entries": [], "unresolved": [], "sideboard_cards": 0}
         fetch.assert_not_called()
+
+
+class TestReadDeckFile:
+    """A file has to give the same deck as its text pasted in."""
+
+    LIST = "4x Elsa - Ice Maker\n3 Goofy - Musketeer\n"
+
+    def _sections(self, tmp_path, text, name="deck.txt"):
+        f = tmp_path / name
+        f.write_text(text, encoding="utf-8")
+        return parse_deck_sections(read_deck_file(str(f)))
+
+    @pytest.mark.parametrize("wrap", ["{}", "# My deck\n\nSome notes.\n\n## Import\n\n```\n{}```\n"])
+    def test_sideboard_stays_out_of_the_main_deck(self, tmp_path, wrap):
+        text = wrap.format(self.LIST + "\nSideboard\n2x Dale - Ready for His Shot\n")
+        main, side = self._sections(tmp_path, text)
+        assert main == [(4, "Elsa - Ice Maker"), (3, "Goofy - Musketeer")]
+        assert side == [(2, "Dale - Ready for His Shot")]
+
+    @pytest.mark.parametrize("line", [
+        "Dale - Ready for His Shot x4", "4× Dale - Ready for His Shot",
+        "4xDale - Ready for His Shot", "Dale - Ready for His Shot (4)",
+    ])
+    @pytest.mark.parametrize("wrap", ["{}", "Import\n```\n{}```\n", "## Notes\n\nIt likes to go wide.\nMulligan hard.\n\n{}"])
+    def test_every_quantity_style(self, tmp_path, line, wrap):
+        main, _ = self._sections(tmp_path, wrap.format(line + "\n"))
+        assert main == [(4, "Dale - Ready for His Shot")]
+
+    @pytest.mark.parametrize("wrap", ["{}", "```\n{}```\n"])
+    def test_a_line_without_a_quantity_is_one_copy(self, tmp_path, wrap):
+        main, _ = self._sections(tmp_path, wrap.format(self.LIST + "Dale - Ready for His Shot\n"))
+        assert main[-1] == (1, "Dale - Ready for His Shot")
+
+    def test_byte_order_mark(self, tmp_path):
+        assert self._sections(tmp_path, "\ufeff" + self.LIST)[0][0] == (4, "Elsa - Ice Maker")
+
+    def test_markdown_headings_mark_the_sideboard(self, tmp_path):
+        text = f"# My deck\n\nGoes wide.\n\n## Main deck\n{self.LIST}\n## Sideboard\n2x Dale - Ready for His Shot\n"
+        main, side = self._sections(tmp_path, text, "deck.md")
+        assert sum(q for q, _ in main) == 7
+        assert side == [(2, "Dale - Ready for His Shot")]
+
+    def test_other_code_blocks_and_tables_are_ignored(self, tmp_path):
+        text = ("# Deck\n\n```sh\nlorcana-mcp serve\n```\n\n| 4x Table Card | 3 |\n\n"
+                f"## List\n\n```\n{self.LIST}```\n")
+        assert sum(q for q, _ in self._sections(tmp_path, text, "deck.md")[0]) == 7
+
+    def test_prose_is_not_a_deck(self, tmp_path):
+        assert self._sections(tmp_path, "# Notes\n\nNothing here yet.\nSoon.\n", "n.md") == ([], [])

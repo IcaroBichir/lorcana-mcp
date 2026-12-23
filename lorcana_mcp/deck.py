@@ -342,23 +342,66 @@ def what_am_i_missing(deck_text: str, owned_counts: dict[str, int]) -> dict:
 _STALE_HEADING = re.compile(r"\b(retired|archived|old|previous|superseded|budget|alt)\b", re.I)
 
 
+# In a file that also holds prose, a line has to start like a list entry
+# ("4x Name", "4× Name") or be nothing but "Name x4" / "Name (4)".
+_PROSE_QTY_RE = re.compile(r"^\d+\s*[xX×]?\s+\S|^\d+[xX×]\S")
+_HEADING_RE = re.compile(r"^\s*#+\s*")
+
+
+def _line_kind(line: str) -> str:
+    """"skip" (blank or a comment), "header", "card" (has a quantity) or "other"."""
+    line = _clean_line(line)
+    if not line or line.startswith("#") or line.startswith("//"):
+        return "skip"
+    splits = _quantity_splits(line)
+    if _header_words(splits[0][1] if splits else line):
+        return "header"
+    return "card" if splits else "other"
+
+
+def _is_deck_block(text: str) -> bool:
+    """True if most lines are cards with a quantity. The odd line without one
+    is allowed: it may be a single copy, and the parser reports it if it isn't
+    a card."""
+    kinds = [_line_kind(line) for line in text.splitlines()]
+    return kinds.count("card") > kinds.count("other")
+
+
+def _deck_lines_in_prose(text: str) -> str:
+    """The list-shaped lines and section headers of a file that is mostly
+    something else. Markdown headings such as "## Sideboard" count as headers."""
+    kept = []
+    for raw in text.splitlines():
+        line = _HEADING_RE.sub("", raw).strip()
+        is_heading = line != raw.strip()
+        kind = "skip" if line.startswith("|") else _line_kind(line)
+        if kind == "header" or (
+            kind == "card" and not is_heading
+            and (_PROSE_QTY_RE.match(line) or (" - " in line and len(line) <= 80))
+        ):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def read_deck_file(path: str) -> str:
-    """Pull a deck list out of a file such as a deck .md.
+    """The deck list in a file such as a deck .md or .txt, as text for
+    parse_deck_sections. This only finds the list: quantities, section headers
+    and sideboards are left for the parser, so a file and the same text pasted
+    in give the same deck.
 
     Deck notes often keep several lists (an official reference list, the
-    current import list, retired versions). Picks the first code block made
-    entirely of "4x Card Name" lines whose nearest heading mentions "import"
-    and isn't marked retired/archived/old/budget. Falls back to the first
-    such block of any heading, then to every list-shaped line in the file."""
-    text = open(path, encoding="utf-8").read()
-    line_re = re.compile(r"^\s*\d+\s*[xX]?\s+\S")
+    current import list, retired versions). Picks the first code block holding
+    a deck list whose nearest heading mentions "import" and isn't marked
+    retired/archived/old/budget. Falls back to the first such block of any
+    heading, then to the whole file if it is a deck list, then to every
+    list-shaped line in it."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
     blocks = []
     for m in re.finditer(r"```[^\n]*\n(.*?)```", text, re.S):
-        body = m.group(1)
-        if not body.strip() or not all(line_re.match(l) for l in body.strip().splitlines()):
-            continue
-        heads = re.findall(r"^#+\s*(.+)$", text[:m.start()], re.M)
-        blocks.append((heads[-1] if heads else "", body))
+        if _is_deck_block(m.group(1)):
+            heads = re.findall(r"^#+\s*(.+)$", text[:m.start()], re.M)
+            blocks.append((heads[-1] if heads else "", m.group(1)))
     for head, body in blocks:
         if "import" in head.lower() and not _STALE_HEADING.search(head):
             return body
@@ -367,4 +410,5 @@ def read_deck_file(path: str) -> str:
         return fresh[0]
     if blocks:
         return blocks[0][1]
-    return "\n".join(l for l in text.splitlines() if line_re.match(l) and not l.lstrip().startswith("|"))
+    has_headings = any(_HEADING_RE.match(line) for line in text.splitlines())
+    return text if _is_deck_block(text) and not has_headings else _deck_lines_in_prose(text)
