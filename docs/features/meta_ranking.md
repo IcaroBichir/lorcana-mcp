@@ -66,7 +66,7 @@ A deck you share with the lender should be listed on one side only. If a deck on
 2. Lowest cost. Lists with a card that has no price come after those with a full price.
 3. Best finish, then the newest event.
 
-Lists with the same inks and at least 40 cards in common are shown as one deck: the closest one, with the number of others under "Similar lists".
+Lists with the same inks and at least 40 cards in common are shown as one deck: the closest one, with the number of others under "Similar lists". With `max_cost`, the row shows the closest list within the limit, and the number still counts the whole group.
 
 ## Limits
 

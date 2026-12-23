@@ -165,8 +165,16 @@ def test_group_similar_needs_the_same_inks_and_most_cards():
     other_inks = _ranked(_meta({"A": 40, "B": 20}, inks="Amber/Ruby"))
     different = _ranked(_meta({"A": 39, "D": 21}))
     groups = mr.group_similar([first, twin, other_inks, different])
-    assert groups == [first, other_inks, different]
-    assert [g.similar for g in groups] == [1, 0, 0]
+    assert groups == [[first, twin], [other_inks], [different]]
+    assert [r.similar for r in mr.pick_lists(groups)] == [1, 0, 0]
+
+
+def test_max_cost_picks_an_affordable_list_and_still_counts_the_group():
+    dear = _ranked(_meta({"A": 60}), free=10, unit_price=2.0)       # $100
+    cheap = _ranked(_meta({"A": 60}), free=5)                       # $55
+    other = _ranked(_meta({"B": 60}, inks="Amber/Ruby"), unit_price=2.0)  # $120
+    assert mr.pick_lists([[dear, cheap], [other]], max_cost=60) == [cheap]
+    assert cheap.similar == 1
 
 
 # ── Reading the lists ──────────────────────────────────────────────────────────
@@ -290,6 +298,7 @@ class TestTool:
             (dict(collection_csv=mine, ink_colors="Emerald"), "No complete list to compare"),
             (dict(collection_csv=mine, keep_deck_paths=["/nope.md"]), "Can't read the deck file"),
             (dict(collection_csv=mine, keep_deck_paths=[str(empty)]), "No deck list found"),
+            (dict(collection_csv=mine, max_cost=float("nan")), "max_cost must be"),
             (dict(collection_csv=mine, lender_deck_paths=["/x.md"]), "needs lender_csv"),
         ]
         for kwargs, message in cases:

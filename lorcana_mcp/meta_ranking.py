@@ -11,6 +11,7 @@ docs/features/meta_ranking.md for the counting rules.
 from __future__ import annotations
 
 import csv
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -284,18 +285,31 @@ def _sort_key(r: RankedList) -> tuple:
     return r.short, r.unpriced > 0, round(r.cost, 2), finish_rank(r.meta.place), newest_first
 
 
-def group_similar(ranked: list[RankedList]) -> list[RankedList]:
-    """Keep the first of every group of near-identical lists, counting the rest."""
-    groups: list[RankedList] = []
+def group_similar(ranked: list[RankedList]) -> list[list[RankedList]]:
+    """Groups of near-identical lists. Each list is compared with a group's first."""
+    groups: list[list[RankedList]] = []
     for r in ranked:
         cards = Counter(r.meta.cards)
-        for g in groups:
-            if g.meta.inks == r.meta.inks and (cards & Counter(g.meta.cards)).total() >= SIMILAR_CARDS:
-                g.similar += 1
+        for group in groups:
+            first = group[0].meta
+            if first.inks == r.meta.inks and (cards & Counter(first.cards)).total() >= SIMILAR_CARDS:
+                group.append(r)
                 break
         else:
-            groups.append(r)
+            groups.append([r])
     return groups
+
+
+def pick_lists(groups: list[list[RankedList]], max_cost: float = -1) -> list[RankedList]:
+    """The best list of each group whose known cost is within max_cost (negative:
+    no limit), best first. `similar` counts the whole group, whatever it costs."""
+    picked = []
+    for group in groups:
+        best = next((r for r in group if max_cost < 0 or round(r.cost, 2) <= max_cost), None)
+        if best:
+            best.similar = len(group) - 1
+            picked.append(best)
+    return sorted(picked, key=_sort_key)
 
 
 def rank_lists(lists: list[MetaList], pool: Pool,
@@ -452,20 +466,10 @@ def _scope(event: str, events: list[str], lists: int, skipped: int, inks: set[st
     return text
 
 
-def _within_cost(ranked: list[RankedList], max_cost: float) -> list[RankedList]:
-    """Lists whose known cost is within the limit (a negative limit means none)."""
-    if max_cost < 0:
-        return ranked
-    kept = [r for r in ranked if round(r.cost, 2) <= max_cost]
-    if not kept:
-        cheapest = min(ranked, key=lambda r: r.cost)
-        raise RankingError(f"No list costs ${max_cost:.2f} or less to finish. The cheapest is "
-                           f"{cheapest.meta.title}, at {_cost_text(cheapest)}.")
-    return kept
-
-
 def _run(collection_csv: str, event: str, ink_colors: str, keep_deck_paths: list[str],
          lender_csv: str, lender_deck_paths: list[str], max_cost: float, limit: int) -> str:
+    if not math.isfinite(max_cost):
+        raise RankingError("max_cost must be an amount in USD, or -1 for no limit.")
     if lender_deck_paths and not lender_csv.strip():
         raise RankingError("lender_deck_paths needs lender_csv, the lender's collection file.")
     inks, events = parse_inks(ink_colors), find_events(event)
@@ -483,10 +487,14 @@ def _run(collection_csv: str, event: str, ink_colors: str, keep_deck_paths: list
     if max_cost >= 0:
         notes.append(f"Only lists that cost ${max_cost:.2f} or less to finish. Unpriced cards "
                      "aren't counted, so a list with some may cost more.")
-    groups = group_similar(_within_cost(ranked, max_cost))
-    shown = groups[:max(limit, 1)]
-    if len(shown) < len(groups):
-        notes.append(f"{len(groups) - len(shown)} more deck(s) not shown; raise `limit` to see them.")
+    picked = pick_lists(group_similar(ranked), max_cost)
+    if not picked:
+        cheapest = min(ranked, key=lambda r: r.cost)
+        raise RankingError(f"No list costs ${max_cost:.2f} or less to finish. The cheapest is "
+                           f"{cheapest.meta.title}, at {_cost_text(cheapest)}.")
+    shown = picked[:max(limit, 1)]
+    if len(shown) < len(picked):
+        notes.append(f"{len(picked) - len(shown)} more deck(s) not shown; raise `limit` to see them.")
     return format_ranking(shown, scope, priced, notes, _shared_deck_warnings(keep, lender))
 
 
