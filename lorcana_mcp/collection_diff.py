@@ -10,7 +10,7 @@ import csv
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .api import card_key, is_card_name, is_quest_only_row, match_card, card_full_name
+from .api import card_full_name, card_index, card_key, is_card_name, is_quest_only_row, match_card
 from .collection import (
     load_collection_csv, missing_price_notes, price_missing_entries, price_text,
 )
@@ -269,6 +269,10 @@ def read_watchlist(watchlist: str) -> list[str]:
 def _suggestions(name: str) -> list[str] | None:
     """None if this is a card or character name, else up to 3 "did you mean"."""
     try:
+        # A character with several versions is a known name, though strict
+        # matching can't pick one card for it.
+        if card_index().versions(name):
+            return None
         match = match_card(name, strict=True)
     except Exception:
         return None

@@ -226,3 +226,9 @@ def test_a_raw_export_keeps_quest_reprints_in_deck_counts(tmp_path):
         (progress,) = cd.compare_collections(old, new, deck_paths=[str(deck)])["decks"]
         assert (progress["had"], progress["have"]) == (1, 1)
         assert (progress["filled"], progress["lost"], progress["missing"]) == ([], [], [])
+
+
+def test_watchlist_character_with_several_versions_and_none_owned(tmp_path):
+    rows = [_row("Anna - Ice Breaker", 1, "4")]
+    text = cd.format_comparison(_compare(tmp_path, rows, rows, watchlist="Elsa"))
+    assert "- Elsa: not found, you don't own it" in text
