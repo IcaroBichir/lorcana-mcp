@@ -38,7 +38,7 @@
     { "name": "build_sealed_deck", "description": "Build the best 40-card Sealed / prerelease deck from an opened card pool — card names or collector numbers (so a photo works), no ink or copy limit, splashing only when needed, with a sideboard list." },
     { "name": "analyze_game_log", "description": "Review a duels.ink game from its pasted game log: turn-by-turn ink, plays and lore race, the opponent's inks and closest known list, key moments, and tips; pass your deck list for deck-specific ones." },
     { "name": "record_game", "description": "Write up a duels.ink game from its log for a history file: a ready-to-paste table row and a short section of facts (lore by turn, biggest turns, cards seen). Never writes a file." },
-    { "name": "summarize_history", "description": "Add up game history files: wins and losses per deck, opponent's inks, turn order, bot level or real player, and who played; lists any row it couldn't read." },
+    { "name": "summarize_history", "description": "Add up game history files: wins and losses per deck, opponent's inks, turn order, bot level or real player, and who played; lists any row or table it couldn't read." },
     { "name": "get_meta", "description": "Return a hand-maintained Core Constructed metagame snapshot — each two-ink pair's tier, rough share, and style, plus recent tournament results; with event= returns that tournament's full standings and decklists." }
   ],
   "compatibility": {
