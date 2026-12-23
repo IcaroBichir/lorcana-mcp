@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from . import cache as _cache
+from .names import name_key, strip_promo_suffix
 
 _FALLBACK_LJ_PATH = Path(__file__).parent / "data" / "allcards_fallback.json.gz"
 _fallback_lj_warned = False
@@ -624,15 +625,33 @@ def fetch_duels_ink() -> list[dict]:
     return cards
 
 
-def build_duels_lookup(cards: list[dict]) -> dict:
-    """(setCode_str, card_num_int) → card dict.
+class DuelsLookup(dict):
+    """(setCode_str, card_num_int) → duels.ink card, plus `by_name`:
+    card_key(full name) → every duels.ink card with that name.
+
+    The number alone can't identify a card: LorcanaJSON files a promo under a
+    real setCode with its promo number, which is some other card's number in
+    that set. Use duels_card_for / legal_formats, which check the name.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.by_name: dict[str, list[dict]] = {}
+
+
+def build_duels_lookup(cards: list[dict]) -> DuelsLookup:
+    """Index duels.ink cards by (setCode, number) and by name.
 
     duels.ink IDs are "{set}-{num}" for regular cards (e.g. "1-61") and
-    "{set}-PD1-{n}" for promo variants. We only index the regular format
-    since promo numbers don't align with TCGPlayer card numbers.
+    "{set}-PD1-{n}" for promo variants. Only the regular format is indexed by
+    number, since promo numbers don't align with TCGPlayer card numbers; every
+    card is indexed by name.
     """
-    lookup: dict = {}
+    lookup = DuelsLookup()
     for c in cards:
+        key = card_key(c.get("fullName", ""))
+        if key:
+            lookup.by_name.setdefault(key, []).append(c)
         parts = c.get("id", "").split("-")
         if len(parts) == 2:
             try:
@@ -640,6 +659,45 @@ def build_duels_lookup(cards: list[dict]) -> dict:
             except ValueError:
                 continue
     return lookup
+
+
+def _duels_number_hit(card: dict, duels_lookup: dict) -> dict | None:
+    """The duels.ink card at this LorcanaJSON card's (setCode, number), unless
+    it is a differently named card."""
+    try:
+        hit = duels_lookup.get((str(card.get("setCode", "")), int(card.get("number"))))
+    except (TypeError, ValueError):
+        return None
+    if hit is None:
+        return None
+    hit_name = hit.get("fullName")
+    if hit_name and card_key(hit_name) != card_key(card_full_name(card)):
+        return None
+    return hit
+
+
+def duels_card_for(card: dict, duels_lookup: dict) -> dict | None:
+    """The duels.ink entry for a LorcanaJSON card: the same printing when
+    duels.ink has it, else another printing with the same name."""
+    hit = _duels_number_hit(card, duels_lookup)
+    if hit is not None:
+        return hit
+    by_name = getattr(duels_lookup, "by_name", {})
+    same_name = by_name.get(card_key(card_full_name(card)))
+    return same_name[0] if same_name else None
+
+
+def legal_formats(card: dict, duels_lookup: dict) -> set[str] | None:
+    """Formats duels.ink lists for any printing with this card's name, or None
+    if duels.ink doesn't know the card. The ban list is not applied here."""
+    by_name = getattr(duels_lookup, "by_name", {})
+    printings = by_name.get(card_key(card_full_name(card)))
+    if not printings:
+        hit = _duels_number_hit(card, duels_lookup)
+        printings = [hit] if hit is not None else []
+    if not printings:
+        return None
+    return {fmt for p in printings for fmt in p.get("legality", [])}
 
 
 DUELS_FORMAT_LABELS: dict[str, str] = {
@@ -667,17 +725,15 @@ BANNED_CARDS: dict[str, frozenset[str]] = {
 }
 
 
-def _ban_key(name: str) -> str:
-    """Normalize a card name for ban matching: en/em dash → hyphen, collapse
-    whitespace, casefold, and drop a TCGPlayer-style trailing " (...)" promo
-    suffix."""
-    n = re.sub(r"\s*\([^)]*\)\s*$", "", name or "")
-    n = n.replace("–", "-").replace("—", "-")
-    return " ".join(n.split()).casefold()
+def card_key(name: str) -> str:
+    """Comparison key for a card's full name, from any source: name_key with
+    TCGPlayer's trailing "(...)" note dropped. Ownership, legality, bans and
+    dedupe all use this one key."""
+    return name_key(strip_promo_suffix(name))
 
 
 _BANNED_KEYS: dict[str, frozenset[str]] = {
-    fmt: frozenset(_ban_key(n) for n in names) for fmt, names in BANNED_CARDS.items()
+    fmt: frozenset(card_key(n) for n in names) for fmt, names in BANNED_CARDS.items()
 }
 
 
@@ -692,50 +748,51 @@ def card_full_name(card: dict) -> str:
 
 def is_banned(name: str, fmt: str) -> bool:
     """True if a card (by full name) is on the official ban list for fmt."""
-    return _ban_key(name) in _BANNED_KEYS.get(fmt, frozenset())
+    return card_key(name) in _BANNED_KEYS.get(fmt, frozenset())
 
 
 def banned_formats(name: str) -> list[str]:
     """Format ids in which the named card is banned (empty if none)."""
-    key = _ban_key(name)
+    key = card_key(name)
     return [fmt for fmt, keys in _BANNED_KEYS.items() if key in keys]
+
+
+def is_quest_only_card(card: dict) -> bool:
+    """True for a LorcanaJSON card from an Illumineer's Quest set (setCode
+    "Q1", "Q2", ...). Those co-op cards aren't legal in any format."""
+    return str(card.get("setCode", "")).upper().startswith("Q")
 
 
 def lj_card_format_legal(card: dict, fmt: str, duels_lookup: dict) -> bool:
     """True if a LorcanaJSON card is legal in the given format.
 
-    Poorcana is a local convention (Common/Uncommon rarity only), checked
-    straight off the LJ card's own `rarity` field — no duels.ink lookup
-    needed. Coconut (see fetch_format_coconut_cards) has no rotation and, per
-    its official rules, "all released sets permitted" — every card is
-    legal, so this short-circuits True with no lookup either; the format's
-    actual deck-shaping constraints (singleton, ≤3 colors, one Coconut card)
-    are enforced elsewhere (build_deck's coconut-specific max_copies_fn and
-    ink-color check), not here. Every other format cross-references
-    duels.ink's `legality` list by (setCode, number), the same check
-    filter_collection already applies per collection-CSV row, applied here
-    directly to LJ cards (which already carry setCode/number natively).
+    Legality belongs to the card, not the printing: a card is legal if any
+    printing with the same name is, so an old printing or a promo is legal
+    whenever a current reprint is. duels.ink's `legality` lists are matched by
+    name (see legal_formats). Pass the lookup from build_duels_lookup.
 
-    Cards on BANNED_CARDS for the format are never legal, whatever duels.ink
-    says (and this is the only ban check Coconut gets).
+    Poorcana is a local convention (Common/Uncommon rarity only), read off
+    this printing's own `rarity`. Coconut has no rotation and permits all
+    released sets; its deck rules (singleton, ≤3 colors, one Coconut card) are
+    enforced by build_deck.
+
+    Never legal in any format: cards on BANNED_CARDS for the format, whatever
+    duels.ink says (the only ban check Coconut gets), and Illumineer's Quest
+    co-op cards.
     """
-    if is_banned(card_full_name(card), fmt):
+    if is_quest_only_card(card) or is_banned(card_full_name(card), fmt):
         return False
     if fmt == "poorcana":
         return (card.get("rarity") or "").strip() in ("Common", "Uncommon")
     if fmt == "coconut":
         return True
-    set_code = str(card.get("setCode", ""))
-    number = card.get("number")
-    if not set_code or number is None:
-        return False
-    try:
-        duels_card = duels_lookup.get((set_code, int(number)))
-    except (TypeError, ValueError):
-        return False
-    if duels_card is None:
-        return False
-    return fmt in duels_card.get("legality", [])
+    return fmt in (legal_formats(card, duels_lookup) or ())
+
+
+def max_copies(card: dict) -> int | None:
+    """How many copies a deck may run: 4 unless the card says otherwise (The
+    Glass Slipper 2, Dalmatian Puppy 99). None means no limit (Microbots)."""
+    return card.get("maxCopiesInDeck", 4)
 
 
 def filter_by_format(cards: list[dict], fmt: str, duels_lookup: dict | None = None) -> list[dict]:

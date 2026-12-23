@@ -101,15 +101,17 @@ _LP_CARDS = [
 ]
 
 
+def _duels(card_id, full_name, *legality):
+    return {"id": card_id, "fullName": full_name, "legality": list(legality)}
+
+
 def _patch_lp(**extra):
     from unittest.mock import patch
     patchers = [
-        patch("lorcana_mcp.server.fetch_lorcana_json", return_value=_LP_CARDS),
-        patch("lorcana_mcp.server.fetch_duels_ink", return_value=[]),
+        patch("lorcana_mcp.server.fetch_lorcana_json", return_value=extra.get("cards", _LP_CARDS)),
+        patch("lorcana_mcp.server.fetch_duels_ink", return_value=extra.get("duels", [])),
         patch("lorcana_mcp.server.fetch_tcgcsv_prices", return_value=extra.get("prices", {})),
     ]
-    if "legal_fn" in extra:
-        patchers.append(patch("lorcana_mcp.server.lj_card_format_legal", side_effect=extra["legal_fn"]))
     return patchers
 
 
@@ -139,13 +141,55 @@ def test_list_printings_full_name_matches_one_card():
 
 
 def test_list_printings_fmt_column_and_ordering():
-    def legal_fn(card, fmt, lookup):
-        return card.get("number") == 82  # only Getting His Hands Dirty is "core"
-    out = _run_lp("Milo Thatch", fmt="core", legal_fn=legal_fn)
+    duels = [
+        _duels("12-82", "Milo Thatch - Getting His Hands Dirty", "core", "infinity"),
+        _duels("3-80", "Milo Thatch - King of Atlantis", "infinity"),
+    ]
+    out = _run_lp("Milo Thatch", fmt="core", duels=duels)
     assert "Core EN?" in out
     lines = [l for l in out.splitlines() if l.startswith("| Milo")]
     assert lines[0].split("|")[1].strip() == "Milo Thatch - Getting His Hands Dirty"  # legal first
     assert "✓" in lines[0] and "✗" in lines[1]
+
+
+# Dragon Fire's promo #9 sits on Moana's number in duels.ink's set 1.
+_DRAGON_FIRE = [
+    _lp_card("Dragon Fire", "Dragon Fire", "1", 130, "Uncommon", 5),
+    {**_lp_card("Dragon Fire", "Dragon Fire", "1", 9, "Special", 5), "promoGrouping": "C2"},
+    _lp_card("Dragon Fire", "Dragon Fire", "10", 133, "Common", 5),
+    _lp_card("Vine Tendril", "Vine Tendril", "Q3", 1, "Special", 0),
+]
+_DRAGON_FIRE_DUELS = [
+    _duels("1-9", "Moana - Of Motunui", "infinity"),
+    _duels("1-130", "Dragon Fire", "core", "infinity"),
+    _duels("10-133", "Dragon Fire", "core", "infinity"),
+]
+
+
+def test_list_printings_shows_each_printings_own_set():
+    out = _run_lp("dragon fire", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert row.split("|")[3].strip() == (
+        "Whispers in the Well: #133 Common; The First Chapter: #130 Uncommon; "
+        "The First Chapter promo: #9/C2"
+    )
+
+
+def test_list_printings_promo_does_not_take_another_cards_legality():
+    out = _run_lp("Dragon Fire", fmt="core", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert "Core EN, Infinity" in row and "✓" in row
+
+
+def test_list_printings_quest_card_never_legal():
+    out = _run_lp("Vine Tendril", fmt="coconut", cards=_DRAGON_FIRE, duels=_DRAGON_FIRE_DUELS)
+    assert "✗" in out and "✓" not in out
+
+
+def test_list_printings_unknown_legality_is_not_shown_as_illegal():
+    out = _run_lp("Dragon Fire", fmt="core", cards=_DRAGON_FIRE, duels=[])
+    row = next(l for l in out.splitlines() if l.startswith("| Dragon Fire"))
+    assert "✗" not in row and "?" in row
 
 
 def test_list_printings_prices_shown():
@@ -287,6 +331,36 @@ class TestResolveCard:
         with patch("lorcana_mcp.api.fetch_lorcana_json", return_value=_RESOLVE_CARDS):
             result = resolve_card("xyzabc123")
         assert "No card found" in result
+
+
+def test_lookup_card_promo_does_not_take_another_cards_legality():
+    from lorcana_mcp import server
+    promo = _lj("Stitch", "Abomination", setCode="1", number=21, rarity="Special")
+    duels = [_duels("1-21", "Stitch - Carefree Surfer", "core"),
+             _duels("1-125", "Stitch - Abomination", "infinity")]
+    with patch.object(server, "fetch_duels_ink", return_value=duels):
+        out = server._format_card_detail(promo)
+    assert "Legal in: Infinity" in out and "Core EN" not in out
+
+
+# ── filter_collection — duels.ink legality ─────────────────────────────────────
+
+def test_filter_collection_matches_by_name(csv_file):
+    from lorcana_mcp.server import filter_collection
+    path = csv_file([
+        # an old printing of a card reprinted in a Core set, in TCGPlayer spelling
+        {"Set Name": "The First Chapter", "Product Name": "Mama  Imelda", "Number": "130/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "2"},
+        {"Set Name": "The First Chapter", "Product Name": "Rotated Out", "Number": "1/204",
+         "Ink": "Ruby", "Ink Cost": "5", "Add to Quantity": "1"},
+        {"Set Name": "Hyperia City", "Product Name": "Ink Drop", "Ink": "", "Add to Quantity": "1"},
+    ])
+    duels = [_duels("10-133", "Mamá Imelda", "core"), _duels("1-1", "Rotated Out", "infinity")]
+    with patch("lorcana_mcp.server.fetch_duels_ink", return_value=duels):
+        out = filter_collection(path, "core")
+    assert "1 unique cards · 2 total copies" in out
+    assert "Rotated Out" not in out
+    assert "1 rows skipped" in out
 
 
 # ── search_cards ────────────────────────────────────────────────────────────────

@@ -22,6 +22,7 @@ from lorcana_mcp.api import (
     score_candidates,
     resolve_card,
     search_card,
+    duels_card_for,
     singer_value,
     is_song,
     find_song_singers,
@@ -758,6 +759,33 @@ class TestLjCardFormatLegal:
 
     def test_missing_set_code_or_number_is_illegal(self):
         assert lj_card_format_legal({"fullName": "No Set"}, "core", {}) is False
+
+    def test_number_shared_with_another_card_does_not_count(self):
+        # Promo #21 of an old card is another, Core-legal card's number in set 1.
+        promo = _fmt_card("Stitch - Abomination", set_code="1", number=21, rarity="Special")
+        lookup = build_duels_lookup([
+            {"id": "1-21", "fullName": "Stitch - Carefree Surfer", "legality": ["core", "infinity"]},
+            {"id": "1-125", "fullName": "Stitch - Abomination", "legality": ["infinity"]},
+        ])
+        assert lj_card_format_legal(promo, "core", lookup) is False
+        assert lj_card_format_legal(promo, "infinity", lookup) is True
+        assert duels_card_for(promo, lookup)["id"] == "1-125"
+
+    def test_old_printing_is_legal_when_a_reprint_is(self):
+        old = _fmt_card("Let it Go", set_code="1", number=163)
+        lookup = build_duels_lookup([{"id": "11-163", "fullName": "Let It Go", "legality": ["core"]}])
+        assert lj_card_format_legal(old, "core", lookup) is True
+
+    def test_ban_beats_a_legal_reprint(self):
+        lookup = build_duels_lookup([{"id": "13-106", "fullName": "My Adventure Book", "legality": ["core"]}])
+        assert lj_card_format_legal(_fmt_card("My Adventure Book", "9", 5), "core", lookup) is False
+
+    def test_quest_only_cards_are_never_legal(self):
+        quest = _fmt_card("Vine Tendril", set_code="Q3", number=1)
+        lookup = build_duels_lookup([
+            {"id": "Q3-1", "fullName": "Vine Tendril", "legality": ["core", "infinity"]}])
+        for fmt in ("core", "infinity", "poorcana", "coconut"):
+            assert lj_card_format_legal(quest, fmt, lookup) is False
 
     def test_coconut_is_always_legal_with_no_lookup_needed(self):
         card = _fmt_card("Anything", set_code="1", number=1)

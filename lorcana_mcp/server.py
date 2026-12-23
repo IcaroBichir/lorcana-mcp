@@ -7,16 +7,17 @@ from collections import Counter
 from mcp.server.fastmcp import FastMCP
 
 from .api import (
-    search_card, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
-    fetch_duels_ink, build_duels_lookup, DUELS_FORMAT_LABELS, lj_card_format_legal,
+    search_card, card_key, card_text_from_lj, LJCODE_TO_SETNAME, SETNAME_TO_LJCODE,
+    fetch_duels_ink, build_duels_lookup, duels_card_for, legal_formats, is_quest_only_card,
+    DUELS_FORMAT_LABELS, lj_card_format_legal,
     fetch_lorcana_json, fetch_lorcana_sets, filter_cards, filter_by_format,
     _card_colors, resolve_card as _resolve_card,
-    singer_value, is_song, find_song_singers, is_quest_set, is_quest_only_row,
+    singer_value, is_song, find_song_singers, is_quest_only_row,
     fetch_tcgcsv_prices, cheapest_price_for_card,
     fetch_format_coconut_cards, resolve_coconut_card,
     is_banned, banned_formats, card_full_name, BAN_LIST_DATE,
 )
-from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv, _num_int
+from .enricher import enrich_csv as _enrich_csv, audit_csv as _audit_csv
 from .deck import analyze_deck as _analyze_deck, what_am_i_missing as _what_am_i_missing
 from .deckbuilder import (
     build_candidate_pool, allocate_deck, rotation_safe_set_codes, preview_set_codes, summarize_picks,
@@ -325,6 +326,8 @@ def _format_card_detail(card: dict) -> str:
             "**BANNED** in: " + ", ".join(_ban_format_label(f) for f in bans)
             + f" (official ban list as of {BAN_LIST_DATE})"
         )
+    if is_quest_only_card(card):
+        lines.append("Legal in: no format (Illumineer's Quest co-op card)")
     if duels_card:
         legality = [f for f in duels_card.get("legality", []) if f not in bans]
         if legality:
@@ -520,19 +523,53 @@ def _number_int(card: dict) -> int:
         return 10_000
 
 
+def _printings_by_set(entries: list[dict]) -> dict[str, list[dict]]:
+    """One card's printings keyed by the set they belong to, newest set first
+    and promos last, each sorted by number."""
+    def order(c: dict) -> tuple:
+        code = str(c.get("setCode"))
+        recency = int(code) if code.isdigit() else -1
+        return bool(c.get("promoGrouping")), -recency, code, _number_int(c)
+
+    by_set: dict[str, list[dict]] = {}
+    for c in sorted(entries, key=order):
+        code = str(c.get("setCode"))
+        label = LJCODE_TO_SETNAME.get(code, f"Set {code}")
+        if c.get("promoGrouping"):
+            label = f"{label} promo"
+        by_set.setdefault(label, []).append(c)
+    return by_set
+
+
+def _printings_cells(by_set: dict[str, list[dict]]) -> tuple[str, str]:
+    """The Set and Printings cells of a list_printings row. With several sets,
+    each number is listed under its own set's name."""
+    def numbers(cards: list[dict]) -> str:
+        return ", ".join(
+            f"#{c.get('number')}/{c['promoGrouping']}" if c.get("promoGrouping")
+            else f"#{c.get('number')} {c.get('rarity', '?')}"
+            for c in cards
+        )
+
+    if len(by_set) == 1:
+        (label, cards), = by_set.items()
+        return label, numbers(cards)
+    return "; ".join(by_set), "; ".join(f"{label}: {numbers(cards)}" for label, cards in by_set.items())
+
+
 @mcp.tool()
 def list_printings(name: str, fmt: str = "") -> str:
     """
     List every printed version of a Lorcana card — or every card sharing a
-    character name — side by side: each one's set, card number(s), cost,
-    stats, rarity, per-format legality, and the cheapest market price to
-    acquire it.
+    character name — side by side: the set, number and rarity of each
+    printing, plus cost, stats, per-format legality, and the cheapest market
+    price to acquire it.
 
     Reach for this whenever the answer depends on *which* printing:
     "is any Milo Thatch legal in Core?", "which Elsa is cheapest?", "did this
     card ever get an Enchanted?", "what's the current-set version vs. the
-    rotated-out one?". `lookup_card` silently collapses to just the newest
-    printing; this shows them all.
+    rotated-out one?". `lookup_card` shows just the newest printing; this
+    shows them all.
 
     Matching, in order: exact full name ("Elsa - Spirit of Winter"); exact
     character name ("Elsa" → every distinct Elsa card); full-name substring;
@@ -540,6 +577,10 @@ def list_printings(name: str, fmt: str = "") -> str:
     name lists that one card's base + Enchanted/Epic printings. Enchanted and
     Epic printings are gameplay-identical to the base — they only change the
     number, rarity, and price, which is exactly what this tool compares.
+
+    Legality is per card, not per printing: an old printing or a promo is legal
+    if any printing with the same name is. Illumineer's Quest co-op cards are
+    never legal.
 
     `fmt` (optional): one of core, infinity, core_ja, core_zh, poorcana,
     coconut. When given, adds a legality column for just that format and lists
@@ -556,17 +597,17 @@ def list_printings(name: str, fmt: str = "") -> str:
     except Exception as e:
         return f"Failed to fetch card data: {e}"
 
-    q = name.strip().lower()
+    q = card_key(name)
     if not q:
         return "Give a card name or a character name."
 
-    matches = [c for c in lj_cards if c.get("fullName", "").lower() == q]
+    matches = [c for c in lj_cards if card_key(card_full_name(c)) == q]
     scope = "full"
     if not matches:
-        matches = [c for c in lj_cards if (c.get("name") or "").lower() == q]
+        matches = [c for c in lj_cards if card_key(c.get("name") or "") == q]
         scope = "character"
     if not matches:
-        matches = [c for c in lj_cards if q in c.get("fullName", "").lower()]
+        matches = [c for c in lj_cards if q in card_key(card_full_name(c))]
         scope = "substring"
     if not matches:
         res = _resolve_card(name)
@@ -574,8 +615,8 @@ def list_printings(name: str, fmt: str = "") -> str:
             return f'No card found matching "{name}".'
         if res["match_type"] == "resolved":
             resolved = res["candidates"][0][1]
-            char = (resolved.get("name") or "").lower()
-            matches = [c for c in lj_cards if (c.get("name") or "").lower() == char]
+            char = card_key(resolved.get("name") or "")
+            matches = [c for c in lj_cards if card_key(c.get("name") or "") == char]
             scope = "character"
         else:
             lines = [f'"{name}" is ambiguous — did you mean one of these? '
@@ -600,33 +641,33 @@ def list_printings(name: str, fmt: str = "") -> str:
     except Exception:
         pass
 
-    # group the matched entries by fullName (base + Enchanted/Epic share it)
+    # group the matched entries by card (reprints, Enchanted/Epic and promos share a name)
     groups: dict[str, list[dict]] = {}
     for c in matches:
-        groups.setdefault(c.get("fullName", "—"), []).append(c)
+        groups.setdefault(card_key(card_full_name(c)), []).append(c)
 
     rows = []
-    for full_name, entries in groups.items():
-        entries.sort(key=_number_int)
-        base = entries[0]
+    for entries in groups.values():
+        by_set = _printings_by_set(entries)
+        # The newest set's lowest number stands for the card.
+        base = next(iter(by_set.values()))[0]
+        full_name = card_full_name(base)
         set_code = str(base.get("setCode"))
-        set_display = LJCODE_TO_SETNAME.get(set_code, f"Set {set_code}")
-        printings = ", ".join(
-            f"#{e.get('number')} {e.get('rarity', '?')}" for e in entries
-        )
+        set_display, printings = _printings_cells(by_set)
         stat_vals = [base.get("strength"), base.get("willpower"), base.get("lore")]
         stats = "/".join(str(v) if v is not None else "—" for v in stat_vals) \
             if any(v is not None for v in stat_vals) else "—"
 
-        duels_card = duels_lookup.get((set_code, _number_int(base)))
-        legality = [f for f in (duels_card or {}).get("legality", [])
-                    if not is_banned(full_name, f)]
-        legal_str = ", ".join(DUELS_FORMAT_LABELS.get(f, f) for f in legality) or (
-            "—" if duels_card else "?"
-        )
+        formats = set() if is_quest_only_card(base) else legal_formats(base, duels_lookup)
+        legal_str = ", ".join(
+            label for f, label in DUELS_FORMAT_LABELS.items()
+            if f in (formats or ()) and not is_banned(full_name, f)
+        ) or ("?" if formats is None else "—")
         fmt_ok = ""
         if fmt:
-            fmt_ok = "✓" if lj_card_format_legal(base, fmt, duels_lookup) else "✗"
+            legal = any(lj_card_format_legal(e, fmt, duels_lookup) for e in entries)
+            unknown = formats is None and fmt in DUELS_FORMAT_LABELS and not is_banned(full_name, fmt)
+            fmt_ok = "✓" if legal else "?" if unknown else "✗"
 
         price = cheapest_price_for_card(full_name, lj_cards, price_by_pid)
         price_str = f"${price:.2f}" if price is not None else "—"
@@ -954,16 +995,16 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
     Rarity column, no external lookup, so it still works offline and always
     reflects the CSV's rarity data exactly.
 
-    Behavior: promo rows (Set Name == "Disney Lorcana Promo Cards") are always
-    excluded from Core/Infinity/regional results, not flagged as illegal.
-    Illumineer's Quest player-deck reprints take the legality of the regular
-    printing with the same name. Quest-only Illumineer's Quest cards (scenario
-    deck, tokens) are excluded from every format, Poorcana included. Promos are skipped because
-    duels.ink's legality table is keyed by (set, number) and promos don't map
-    onto that cleanly (see "Promo cards" in the reference doc). Any other row
-    duels.ink doesn't recognize (usually a card from a set duels.ink hasn't
-    indexed yet) is silently skipped and counted in a "rows skipped" footer —
-    that's a data-lag note, not a legality verdict, so don't read a skipped
+    Behavior: a card is matched to duels.ink by name, and is legal if any
+    printing with that name is, so old printings of a reprinted card count.
+    Promo rows (Set Name == "Disney Lorcana Promo Cards") are always left out
+    of Core/Infinity/regional results, not flagged as illegal. Illumineer's
+    Quest player-deck reprints count like the regular card. Quest-only
+    Illumineer's Quest cards (scenario deck, tokens) are excluded from every
+    format, Poorcana included. Any other row duels.ink doesn't recognize
+    (usually a card from a set duels.ink hasn't indexed yet) is skipped and
+    counted in a "rows skipped" footer — that's a data-lag note, not a
+    legality verdict, so don't read a skipped
     row as "illegal". Requires the enriched CSV's columns (Set Name, Number,
     Ink, Ink Cost, Add to Quantity, etc.) — running this against the raw
     TCGPlayer export (pre-`enrich_csv`) will silently undercount or return
@@ -1002,7 +1043,6 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
         return f"Failed to fetch duels.ink data: {e}"
 
     duels = build_duels_lookup(duels_cards)
-    duels_by_name = {c.get("fullName", "").lower(): c for c in duels_cards if c.get("fullName")}
     format_label = DUELS_FORMAT_LABELS.get(fmt, fmt)
 
     legal_rows = []
@@ -1012,21 +1052,13 @@ def filter_collection(csv_path: str, format: str = "core") -> str:
         set_name = row.get("Set Name", "").strip()
         if set_name == "Disney Lorcana Promo Cards" or is_quest_only_row(row):
             continue
-        if is_quest_set(set_name):
-            # Player-deck reprint: legal wherever the regular printing is.
-            duels_card = duels_by_name.get(row.get("Product Name", "").strip().lower())
-        else:
-            num_i = _num_int(row.get("Number", ""))
-            set_code = SETNAME_TO_LJCODE.get(set_name)
-            if not set_code or num_i is None:
-                not_found += 1
-                continue
-            duels_card = duels.get((set_code, num_i))
-        if duels_card is None:
+        name = row.get("Product Name", "")
+        formats = legal_formats({"fullName": name}, duels)
+        if formats is None:
             not_found += 1
             continue
 
-        if fmt in duels_card.get("legality", []) and not is_banned(row.get("Product Name", ""), fmt):
+        if fmt in formats and not is_banned(name, fmt):
             try:
                 qty = int(float(row.get("Add to Quantity", "0") or "0"))
             except ValueError:
@@ -2106,17 +2138,12 @@ def _sealed_problem_lines(resolved: dict) -> str:
 
 
 def _duels_lookup_card(lj_card: dict) -> dict | None:
-    """Find a LorcanaJSON card in the duels.ink lookup by (setCode, number)."""
+    """The duels.ink entry for a LorcanaJSON card (see api.duels_card_for)."""
     try:
         duels_cards = fetch_duels_ink()
     except Exception:
         return None
-    duels = build_duels_lookup(duels_cards)
-    set_code = str(lj_card.get("setCode", ""))
-    number = lj_card.get("number")
-    if not set_code or number is None:
-        return None
-    return duels.get((set_code, int(number)))
+    return duels_card_for(lj_card, build_duels_lookup(duels_cards))
 
 
 @mcp.tool()
