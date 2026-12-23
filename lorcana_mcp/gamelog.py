@@ -8,8 +8,9 @@ hand, both boards and who banished what, and then looks for the usual
 mistakes: missed ink, unspent ink, questing into a challenge, unanswered
 questers, sweepers into a wide board, and inking the wrong card.
 
-The log only shows what both players could see. The opponent's hand is
-hidden, so tips about the opponent describe what they revealed. Activated
+Most logs only show what both players could see, so tips about the opponent
+describe what they revealed. Some logs also show the opponent's opening hand
+and draws; those cards then count as seen. Activated
 ability costs and ink-drop payments aren't itemised in the log, so the ink
 math is "card costs paid", not a perfect ink ledger.
 """
@@ -214,7 +215,10 @@ class State:
     hand: Counter = field(default_factory=Counter)        # yours only
     hand_known: bool = False
     drawn: dict = field(default_factory=lambda: {YOU: 0, OPP: 0})
-    revealed_opp: Counter = field(default_factory=Counter)
+    revealed_opp: Counter = field(default_factory=Counter)      # played, inked or discarded
+    opp_drew: Counter = field(default_factory=Counter)          # opening hand and draws the log names
+    opp_opening_shown: bool = False
+    opp_hidden_draws: int = 0
     seen_you: Counter = field(default_factory=Counter)
     last_owner: dict = field(default_factory=dict)
     quest_lore_by_card: dict = field(default_factory=lambda: {YOU: Counter(), OPP: Counter()})
@@ -233,6 +237,16 @@ class State:
     banish_log: list = field(default_factory=list)
     quest_log: list = field(default_factory=list)   # (turn, side, card, gain)
     unparsed_lines: list[str] = field(default_factory=list)
+
+    @property
+    def seen_opp(self) -> Counter:
+        """Every opposing card the log shows, however it showed up."""
+        return self.revealed_opp | self.opp_drew
+
+    @property
+    def opp_hand_shown(self) -> bool:
+        """Whether the log names every card the opponent drew."""
+        return self.opp_opening_shown and not self.opp_hidden_draws
 
     @property
     def unparsed(self) -> int:
@@ -370,6 +384,10 @@ class GameLog:
             s.hand_known = True
             s.seen_you.update(s.starting_hand)
             return
+        if m2 := re.match(r"^Opponent's starting hand: (.+)$", line):
+            s.opp_drew.update(split_card_list(m2.group(1), self.cards))
+            s.opp_opening_shown = True
+            return
         if m2 := re.match(r"^You mulliganed (\d+) cards?(?:: (.+?)\. Drew: (.+))?$", line):
             n = int(m2.group(1))
             out = split_card_list(m2.group(2), self.cards) if m2.group(2) else []
@@ -380,8 +398,12 @@ class GameLog:
             s.seen_you.update(new)
             s.mulligan[YOU] = {"count": n, "out": out, "in": new}
             return
-        if m2 := re.match(r"^Opponent mulliganed (\d+) cards?", line):
+        if m2 := re.match(r"^Opponent mulliganed (\d+) cards?(?:: .+?\. Drew: (.+))?", line):
             s.mulligan[OPP] = {"count": int(m2.group(1))}
+            if m2.group(2):
+                s.opp_drew.update(split_card_list(m2.group(2), self.cards))
+            else:
+                s.opp_hidden_draws += int(m2.group(1))
             return
         if m2 := re.match(r"^--- Turn (\d+) ---$", line):
             self._close_turn()
@@ -403,19 +425,22 @@ class GameLog:
         if m2 := re.match(r"^(You|Opponent) drew (.+)$", line):
             side = _SIDE[m2.group(1)]
             what = m2.group(2)
+            names: list[str] = []
             if mm := re.match(r"^(\d+) cards?(?:: (.+))?$", what):
                 n = int(mm.group(1))
-                if side == YOU and mm.group(2):
+                if mm.group(2):
                     names = split_card_list(mm.group(2), self.cards)
-                    s.hand.update(names)
-                    s.seen_you.update(names)
             elif what == "a card":
                 n = 1
             else:
                 n = 1
-                if side == YOU:
-                    s.hand[what] += 1
-                    s.seen_you[what] += 1
+                names = [what]
+            if side == YOU:
+                s.hand.update(names)
+                s.seen_you.update(names)
+            else:
+                s.opp_drew.update(names)
+                s.opp_hidden_draws += n - len(names)
             s.drawn[side] += n
             if self.cur:
                 if self.cur.side == side:
@@ -546,9 +571,12 @@ class GameLog:
             return
         if re.match(r"^(You|Opponent) revealed .+ - left on ", line):
             return
-        if m2 := re.match(r"^You revealed (.+?) ?\((.+)\) - put into hand$", line):
-            s.hand[m2.group(1)] += 1
-            s.seen_you[m2.group(1)] += 1
+        if m2 := re.match(r"^(You|Opponent) revealed (.+?) ?\((.+)\) - put into hand$", line):
+            if _SIDE[m2.group(1)] == YOU:
+                s.hand[m2.group(2)] += 1
+                s.seen_you[m2.group(2)] += 1
+            else:
+                s.opp_drew[m2.group(2)] += 1
             return
         if m2 := re.match(r"^(You|Opponent) discarded (.+)$", line):
             side, card = _SIDE[m2.group(1)], m2.group(2)
@@ -909,7 +937,7 @@ def analyze_game_log(log_text: str, deck_text: str = "",
                 ". With 1–2 copies, every inked copy is a big share of that plan.")
 
     opp_colors = Counter()
-    for n, k in s.revealed_opp.items():
+    for n, k in s.seen_opp.items():
         for col in _colors(cards.get(n)):
             opp_colors[col] += k
     you_colors = Counter()
@@ -928,7 +956,7 @@ def analyze_game_log(log_text: str, deck_text: str = "",
         "challenges": (your_ch, opp_ch),
         "opp_colors": [c for c, _ in opp_colors.most_common(3)],
         "you_colors": [c for c, _ in you_colors.most_common(2)],
-        "opp_guess": _guess_opponent_deck(s.revealed_opp, [c for c, _ in opp_colors.most_common(2)]),
+        "opp_guess": _guess_opponent_deck(s.seen_opp, [c for c, _ in opp_colors.most_common(2)]),
         "lines": len(lines),
         "warnings": _reading_warnings(s, len(lines)),
     }
@@ -979,10 +1007,11 @@ def format_game_review(r: dict) -> str:
     if not g and r["opp_colors"]:
         out.append(f"No known tournament list in {'/'.join(r['opp_colors'][:2])} shares 3+ cards with what they showed.")
     if g:
-        out.append(f"Closest known list: **{g[0]}** ({g[2]} of their {g[3]} revealed cards appear in "
+        out.append(f"Closest known list: **{g[0]}** ({g[2]} of their {g[3]} cards seen appear in "
                    f"{g[1]}). Use `get_meta(event=...)` to see the whole list.")
-    rev = sorted(s.revealed_opp.items(), key=lambda kv: (-kv[1], kv[0]))
-    out.append("Cards seen (×N = times played, inked or discarded): "
+    rev = sorted(s.seen_opp.items(), key=lambda kv: (-kv[1], kv[0]))
+    count = "times drawn, or played, inked or discarded if more" if s.opp_drew else "times played, inked or discarded"
+    out.append(f"Cards seen (×N = {count}): "
                + (", ".join(f"{n} ×{k}" if k > 1 else n for n, k in rev) or "none"))
     qy, qo = r["quests"]
     yc, oc = r["challenges"]
@@ -1002,6 +1031,12 @@ def format_game_review(r: dict) -> str:
         out += ["", "_No deck list given, so these tips only use what's in the log. Ask the player "
                 "which deck they played (a pasted list or a deck file path) and run this again for "
                 "deck-specific tips, such as low-count payoffs that got inked and key cards that never showed up._"]
-    out += ["", "_Limits: the opponent's hand is hidden, so only revealed cards count. Ink math uses card "
+    if s.opp_hand_shown:
+        limits = "this log shows the opponent's opening hand and draws, so those count as seen."
+    elif s.opp_drew:
+        limits = "the log shows only some of the opponent's hand, so cards they kept hidden are missing."
+    else:
+        limits = "the opponent's hand is hidden, so only revealed cards count."
+    out += ["", f"_Limits: {limits} Ink math uses card "
             "costs paid; activated ability costs and ink drops aren't itemised in the duels.ink log._"]
     return "\n".join(out)

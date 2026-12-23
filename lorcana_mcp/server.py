@@ -2157,9 +2157,10 @@ def analyze_game_log(log: str, deck_list: str = "", deck_path: str = "", player:
     inked low-count payoffs, key 3–4-ofs never seen, and log cards that
     aren't in the list.
 
-    Limits: the opponent's hand is hidden. Activated-ability costs and ink-
-    drop payments aren't itemised in duels.ink logs, so ink math counts card
-    costs paid. Tips are heuristics. Present them as things to check, not
+    Limits: the opponent's hand is usually hidden; when the log does show their
+    opening hand and draws, those cards count as seen. Activated-ability costs
+    and ink-drop payments aren't itemised in duels.ink logs, so ink math counts
+    card costs paid. Tips are heuristics. Present them as things to check, not
     verdicts.
 
     Args:

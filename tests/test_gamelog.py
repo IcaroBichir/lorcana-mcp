@@ -383,7 +383,7 @@ class TestPlayerNames:
         yours, theirs = open_r["challenges"]
         assert sum(c["defender_died"] for c in yours) == 1
         assert sum(c["defender_died"] for c in theirs) == 2
-        assert open_r["warnings"] == []
+        assert open_r["warnings"] == [] and s.unparsed == 0
 
     @pytest.mark.parametrize("player", ["1", "Player 1", "player 1"])
     def test_named_log_gives_the_same_review(self, named_log, open_r, all_cards, layout, player):
@@ -441,3 +441,29 @@ def test_tool_asks_for_the_player_and_takes_it(all_cards, monkeypatch):
     log = (FIX / "duels_log_open_hands_players.txt").read_text()
     assert "Which one were you?" in server.analyze_game_log(log)
     assert "**Win 20–6**" in server.analyze_game_log(log, player="1")
+
+
+class TestOpponentHand:
+    def test_shown_hand_counts_as_seen(self, open_r):
+        s = open_r["state"]
+        assert s.opp_hand_shown
+        assert s.seen_opp["Meilin Lee - Losing Control"] == 1   # only ever in the opening hand
+        assert s.seen_opp["Angel - Experiment 624"] == 3        # two in the mulligan, one drawn
+        assert s.seen_opp["Chief Powhatan - Protective Leader"] == 1
+        out = format_game_review(open_r)
+        assert "Meilin Lee - Losing Control" in out and "hand is hidden" not in out
+
+    def test_hidden_hand_still_says_so(self, win_r):
+        s = win_r["state"]
+        assert not s.opp_hand_shown and s.seen_opp == s.revealed_opp
+        out = format_game_review(win_r)
+        assert "the opponent's hand is hidden" in out
+        assert "×N = times played, inked or discarded" in out
+
+    def test_partly_shown_hand(self, all_cards):
+        r = replay(all_cards, "Opponent drew a card", "Opponent drew 2 cards: Smash, Stitch - New Dog",
+                   side="Opponent's")
+        s = r["state"]
+        assert s.drawn[OPP] == 3 and s.opp_hidden_draws == 1
+        assert set(s.seen_opp) == {"Smash", "Stitch - New Dog"}
+        assert "shows only some of the opponent's hand" in format_game_review(r)
