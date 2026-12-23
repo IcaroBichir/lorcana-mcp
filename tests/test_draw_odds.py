@@ -205,12 +205,12 @@ def test_nothing_cheap_enough():
 
 def test_reply_uses_a_short_label_for_many_cards():
     reply = _call(deck_list=_DECK, max_cost=2, by_turn=2)
-    assert "at least 1 of any character costing 2 or less (3 cards) by your turn 2." in reply
+    assert "at least 1 of any character costing 2 or less (3 different cards) by your turn 2." in reply
     assert reply.count("Lilo - Snow Artist") == 1
 
     names = ["Stitch", "Lilo", "Elsa", "Malicious, Mean, and Scary"]
     reply = _call(cards=names, deck_list=_DECK)
-    assert "of any of the named cards (5 cards) in your opening hand." in reply
+    assert "of any of the named cards (5 different cards) in your opening hand." in reply
 
     reply = _call(cards=["Stitch"], deck_list=_DECK, max_cost=2)
     assert "of Stitch costing 2 or less in your opening hand." in reply
@@ -223,7 +223,7 @@ def test_an_unknown_card_is_reported():
 
 
 @pytest.mark.parametrize("kwargs, message", [
-    ({"cards": []}, "at least one card"),
+    ({"cards": []}, "give `copies`"),
     ({"cards": ["x"], "copies": 4, "max_cost": 2}, "needs a deck"),
     ({"max_cost": 2}, "needs a deck"),
     ({"deck_text": _DECK}, "at least one card"),
@@ -266,6 +266,24 @@ def test_tool_without_a_deck():
     reply = _call(cards="a four-of", copies=4, by_turn=7, min_copies=3, on_play=False)
     assert "**3.64%**" in reply
     assert "4 (yours)" in reply
+
+
+def test_names_separated_by_commas_get_a_hint():
+    with pytest.raises(ValueError, match='Separate several names with ";"'):
+        draw_odds_report("Stitch, Lilo", _DECK)
+
+
+def test_the_reply_says_what_cannot_happen_and_what_was_left_out():
+    reply = _call(cards=["Elsa"], deck_list=_DECK + "Sideboard\n2x Elsa - Spirit of Winter\n")
+    assert "Sideboard left out: 2 cards." in reply
+    assert "The deck has none of the wanted cards, so 1 can't happen." in reply
+    reply = _call(cards=["Lilo - Snow Artist"], deck_list=_DECK, min_copies=3)
+    assert "The deck has only 2 of the wanted cards, so 3 can't happen." in reply
+
+
+def test_deck_list_wins_over_deck_path(tmp_path):
+    reply = _call(cards=["Stitch"], deck_list=_DECK, deck_path=str(tmp_path / "missing.md"))
+    assert "Copies counted: 11 in 60 cards." in reply
 
 
 def test_tool_reports_a_missing_file(tmp_path):

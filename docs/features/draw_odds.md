@@ -62,14 +62,14 @@ Other calls:
 
 ```
 draw_odds(deck_path="my_deck.md", max_cost=2, by_turn=2)       # any turn-2 play: every character costing 2 or less
-draw_odds(cards=["a four-of"], copies=4, by_turn=5)            # no deck, just a copy count
+draw_odds(copies=4, by_turn=5)                                 # no deck, just a copy count
 ```
 
 ## Arguments
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `cards` | none | One or more names, counted as interchangeable. With a deck, a full name ("Stitch - Rock Star") or a character name ("Stitch") that stands for every version of it in the deck. A single string is split on ";", since card names can contain commas. May be left out with `max_cost`, which then counts every character up to that cost. |
+| `cards` | none | One or more names, counted as interchangeable. With a deck, a full name ("Stitch - Rock Star") or a character name ("Stitch") that stands for every version of it in the deck. A single string is split on ";", since card names can contain commas. May be left out without a deck, or with `max_cost`, which then counts every character up to that cost. |
 | `deck_list`, `deck_path` | none | The deck. `deck_list` wins if both are given. |
 | `min_copies` | 1 | How many of the wanted cards you need. |
 | `by_turn` | 0 | Your own turn number, after its draw. 0 is the opening hand. |
